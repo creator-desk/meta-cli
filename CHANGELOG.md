@@ -28,7 +28,7 @@
 - `auth logout --forget` removes the profile's sign-ins, app secrets and R2
   token, and the vault's key only once no entry at all is left in the vault,
   one that no profile points to included (`key_removed` in its JSON).
-- `error.reason` of a keychain dialog that was denied or not answered is
+- `error.reason` of a keychain dialog that was denied or could not be shown is
   `key_not_read`. `credential_unreadable` means a damaged entry alone.
   `auth status --check`, `hosting status --check`, `posts list`, `accounts
   list` and `comments unanswered` then fail with it, or with

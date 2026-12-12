@@ -222,11 +222,14 @@ fields with `token_stored`, whether this run stored a token.
 
 0 done; 1 the profile, or its app, was changed by another meta command
 meanwhile (run it again), or something else failed on this machine, such as a
-file that cannot be written, or a keychain dialog that was denied (reason
-`key_not_read`: nothing is lost, so no new sign-in is needed); 2 bad input; 3 sign-in missing, expired or short of a permission,
+file that cannot be written, or a keychain dialog that was denied or that macOS
+could not show, as with a locked keychain or over SSH (reason `key_not_read`:
+nothing is lost, so no new sign-in is needed; run it at the screen); 2 bad input; 3 sign-in missing, expired or short of a permission,
 or for another account than the profile's settings name (reason
 `account_mismatch`: meta sent nothing with it),
-or the keychain not answering in time (reason `key_not_read`),
+or `auth key` without the key (reason `key_not_read`: the dialog was denied or
+could not be shown, `--wait` ran out, or `--no-dialog` would have needed one; so
+does `profiles leftovers` with `--no-dialog`, or when its `--wait` runs out),
 or the R2 token missing or refused, or Meta has blocked API access (reason
 `access_blocked`); 4 no such post or comment, or no such
 leftover to remove; 5 Meta or R2
@@ -235,11 +238,16 @@ refused or failed (reason `not_served`: a signed link serves another file;
 another meta command kept the config's lock for 10 s or the sign-in lock for
 75 s (run it again: the config is unchanged, and `auth logout`, `hosting
 unset` or `profiles remove`, which may have removed secrets by then, finishes),
-or the keychain cannot be reached (reason `keychain_unreachable`, as from a
-launchd job or over SSH: run it from a session that reaches the keychain; no
-new sign-in is needed, and a retry from the same session does not help);
+or this process cannot reach the keychain (reason `keychain_unreachable`: it is
+left over from a login session that ended, or its `HOME` is not the user's. Run
+it from a terminal opened in the current session; no new sign-in is needed, and
+a retry from the same process does not help);
 6 a write needs `--force`. An error is `{"error": {"code",
 "message", "reason"?, "remedy"?}}`.
+
+While a keychain dialog is open, a command waits for an answer and sets no
+limit, also without a terminal. Only `--wait <SECONDS>`, on `auth key` and
+`profiles leftovers`, limits it.
 
 `access_blocked` means no call to any of the three platforms works until the
 account's owner opens Facebook and Meta's app dashboard and confirms what
