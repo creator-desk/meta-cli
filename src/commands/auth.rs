@@ -598,6 +598,7 @@ fn status(ctx: &Ctx, a: &StatusArgs) -> Result<(), CliError> {
         "threads_app_secret_stored": store.has(store::THREADS_APP_SECRET)?,
         "platforms": platforms,
     });
+    let mut failed = None;
     if a.check && (fb || th) {
         v["session_valid"] = valid.into();
         v["verified"] = valid.into();
@@ -605,6 +606,7 @@ fn status(ctx: &Ctx, a: &StatusArgs) -> Result<(), CliError> {
             v["expires_at"] = time::from_unix(at).into();
         }
         if let Some(e) = first_error {
+            failed = e["message"].as_str().map(str::to_string);
             v["error"] = e;
         }
     }
@@ -633,6 +635,9 @@ fn status(ctx: &Ctx, a: &StatusArgs) -> Result<(), CliError> {
         }
     });
     if code != 0 {
+        if let (true, Some(said)) = (ctx.json(), failed) {
+            eprintln!("error: {said}");
+        }
         std::process::exit(code);
     }
     Ok(())
@@ -767,7 +772,9 @@ fn clear_if_last(ctx: &Ctx, store: &Store) -> Result<bool, CliError> {
     if !removed && !super::profiles::anything_kept(&ctx.config_file()?, store.vault())? {
         ctx.note(format!(
             "note: the vault keeps its key, as entries that no profile uses are still there; `{BIN} profiles \
-             leftovers` lists them, and --remove deletes one"
+             leftovers` lists them, and --remove deletes one. With the key lost, or for a file that does not \
+             decrypt, delete the files in {}, which removes every sign-in kept there",
+            store.vault().dir().display()
         ));
     }
     Ok(removed)
@@ -914,6 +921,44 @@ mod tests {
         assert_eq!(out(true, true, true), gone(true, false, 2));
         assert_eq!(out(true, true, true), gone(false, false, 0));
         assert_eq!(keys.reads(), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// While another command has the lock a logout deletes at once, and again
+    /// once the lock is free: what the first run found is still reported.
+    #[test]
+    fn a_logout_that_waits_for_the_lock_reports_what_it_deleted_first() {
+        let (dir, _, store) = two_profiles("delete-waits");
+        for e in [store::FACEBOOK, store::THREADS, store::APP_SECRET, store::R2] {
+            store.set_secret(e, &Secret::new("synthetic")).unwrap();
+        }
+        let lock = || RefreshLock::at(dir.join("token-refresh.lock"));
+        let (held, is_held) = std::sync::mpsc::channel();
+        let (freed, is_freed) = std::sync::mpsc::channel();
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                let hold = || {
+                    held.send(()).unwrap();
+                    while store.has(store::R2)? {
+                        std::thread::sleep(std::time::Duration::from_millis(5));
+                    }
+                    // The second run finds this alone.
+                    store.set_secret(store::R2, &Secret::new("synthetic"))?;
+                    freed.send(()).unwrap();
+                    Ok(())
+                };
+                lock().hold(hold).unwrap();
+            });
+            is_held.recv().unwrap();
+            let gone = delete_entries(&lock(), &store, true, true, true).unwrap();
+            is_freed.recv().unwrap();
+            let all = Gone {
+                facebook: true,
+                threads: true,
+                cleared: 3,
+            };
+            assert_eq!(gone, all);
+        });
         let _ = std::fs::remove_dir_all(&dir);
     }
 

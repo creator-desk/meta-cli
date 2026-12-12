@@ -53,7 +53,13 @@ A profile's secrets are vault entries under its storage name (`storage_name`
 in the config), all under the vault's one Keychain item, so adding a profile
 asks the Keychain for nothing new. The storage name is drawn when the profile is
 added and stays through a rename, so a new profile never finds what an earlier
-one of its name left.
+one of its name left. `profiles leftovers` lists what is kept under a storage
+name no profile has, and `--remove <STORAGE_NAME>` deletes it (exit 4 when
+there is none).
+
+A keychain dialog that is denied or not answered fails the whole command with
+`reason: key_not_read`, also `auth status --check` and `hosting status
+--check`: nothing is lost, and no new sign-in is needed.
 
 ### Upgrading from meta 0.1
 

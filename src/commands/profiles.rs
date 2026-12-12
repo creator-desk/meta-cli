@@ -122,7 +122,7 @@ impl ProfileHost for Host<'_> {
     }
 
     fn leftovers_failure(&self, e: CliError) -> CliError {
-        store::remedied(e)
+        store::remedied(e, self.vault.dir())
     }
 
     /// The first of meta's entries ([`ENTRIES`]: `facebook-session`, then

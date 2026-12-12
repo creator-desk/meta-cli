@@ -151,7 +151,7 @@ fn unanswered(ctx: &Ctx, a: &UnansweredArgs) -> Result<(), CliError> {
         };
         let Listed { posts, more, .. } = match listed {
             Ok(l) => l,
-            Err(e) if platforms.len() == 1 || graph::is_blocked(&e) => return Err(e),
+            Err(e) if platforms.len() == 1 || graph::is_blocked(&e) || e.key_not_given() => return Err(e),
             Err(e) => {
                 failed_platforms.push(json!({"platform": p.name(), "error": e.message()}));
                 continue;
@@ -173,7 +173,7 @@ fn unanswered(ctx: &Ctx, a: &UnansweredArgs) -> Result<(), CliError> {
                     }
                     waiting.extend(dto::unanswered(post, &t.comments));
                 }
-                Err(e) if graph::is_blocked(&e) => return Err(e),
+                Err(e) if graph::is_blocked(&e) || e.key_not_given() => return Err(e),
                 Err(e) => {
                     doc.failed_posts.push(FailedPost {
                         post_id: post.id.clone(),

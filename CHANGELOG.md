@@ -159,12 +159,13 @@ delete it yourself.
 
 ### Other
 
-- cli-common v0.51.0, from v0.46.0.
+- cli-common v0.56.0, from v0.46.0.
 - Every config write is one locked read-modify-write, so two commands at once
   both land. A command that waits 10 s for the lock
   (`~/.config/meta/config.json.lock`) is exit 5, with the config unchanged. A
-  profile removed or renamed while a command runs is not written to: the
-  command is exit 1 and stores no sign-in or secret for it. A sign-in, app
+  profile removed while a command runs is not written to, also when one of its
+  name is added again: the command is exit 1 and stores no sign-in or secret
+  for it. A rename meanwhile is followed. A sign-in, app
   secret or R2 token that cannot be recorded in the config is taken back, so
   it never sits beside another account's settings.
 - `profiles add` says so when the sign-in from before profiles is still there

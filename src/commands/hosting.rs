@@ -202,6 +202,9 @@ fn status(ctx: &Ctx, a: &HostingStatusArgs) -> Result<(), CliError> {
             Err(e) => {
                 v["valid"] = false.into();
                 v["error"] = e.to_json()["error"].clone();
+                if ctx.json() {
+                    eprintln!("error: {}", e.message());
+                }
                 code = e.exit_code();
             }
         }

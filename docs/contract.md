@@ -36,7 +36,7 @@ Facebook leaves `shares` out of a post nobody has shared, so meta reports
 |---|---|
 | `more-posts` | the list stopped at `--limit` |
 | `insights-missing` | some posts' views could not be read; their counts are `null` |
-| `platform-failed` | one platform failed while others answered; its error is in the message, `account_mismatch`'s too. Never for `access_blocked`, which is the whole command's error |
+| `platform-failed` | one platform failed while others answered; its error is in the message, `account_mismatch`'s too. Never for `access_blocked` or `key_not_read` (the keychain did not give the vault's key), which are the whole command's error |
 
 ## Comments
 
@@ -167,7 +167,8 @@ to fill `valid`, and stops at one whose error is `access_blocked`, leaving
 `valid` out of the accounts after it. `id` and `account` are what the profile's
 settings name; `--check` also compares them with the account the stored
 sign-in is for, and one that differs is `valid: false`, its error's reason
-`account_mismatch`.
+`account_mismatch`. When the keychain does not give the key, `--check` fails
+with `reason: key_not_read` and prints no status document.
 
 `auth-logout` is `{schema, facebook_deleted, threads_deleted, forgot,
 entries_cleared, key_removed}`. `facebook_deleted` and `threads_deleted` are
@@ -187,6 +188,15 @@ only with `--profile <NAME>`.
 `{schema, action, name, from?}`, where `action` is `added`, `renamed` (from
 `from`), `removed`, `adopted` or `unchanged`.
 
+`profiles leftovers` answers `profile-leftovers/v1`: `{schema, leftovers:
+[{storage_name, entries, browser_profile, files}], unreadable}`, what is kept
+under storage names no profile of this config has, and how many of the vault's
+files do not decrypt. `--remove <STORAGE_NAME>` answers
+`profile-leftover-removed/v1`: `{schema, storage_name}`; a storage name that
+has nothing kept is exit 4. Another config (`--config`) can have the profile
+that uses a storage name: the question before a removal says so, and a run with
+`--json` or `--force` prints no such notice.
+
 ## Video hosting documents
 
 `hosting-status/v1` is `{schema, configured, provider, account_id, bucket,
@@ -195,7 +205,8 @@ fields present only when one is set. `access` is `signed` when Threads gets
 signed links, so that no post depends on the bucket being public, and
 `public` when it gets `public_url`, which is present only then. `configured` is whether the bucket is set and
 its token stored; neither reads the Keychain. `--check` adds `valid` and,
-when it fails, `error`; `lifecycle` (`expires`, `none` or `unreadable`) and,
+when it fails, `error` (when the keychain does not give the key, the command
+fails with `reason: key_not_read` and prints no status document); `lifecycle` (`expires`, `none` or `unreadable`) and,
 when `expires`, `lifecycle_days`, the fewest days after which an enabled rule
 that covers every object under `threads/` deletes them; `warnings: [{code, message}]` with
 `no-lifecycle-rule` or `lifecycle-unreadable`, which leave `valid` true and
@@ -210,11 +221,14 @@ fields with `token_stored`, whether this run stored a token.
 
 0 done; 1 the profile, or its app, was changed by another meta command
 meanwhile (run it again), or something else failed on this machine, such as a
-file that cannot be written; 2 bad input; 3 sign-in missing, expired or short of a permission,
+file that cannot be written, or a keychain dialog that was denied (reason
+`key_not_read`: nothing is lost, so no new sign-in is needed); 2 bad input; 3 sign-in missing, expired or short of a permission,
 or for another account than the profile's settings name (reason
 `account_mismatch`: meta sent nothing with it),
+or the keychain not answering in time (reason `key_not_read`),
 or the R2 token missing or refused, or Meta has blocked API access (reason
-`access_blocked`); 4 no such post or comment; 5 Meta or R2
+`access_blocked`); 4 no such post or comment, or no such
+leftover to remove; 5 Meta or R2
 refused or failed (reason `not_served`: a signed link serves another file;
 `not_public`: the bucket's public address does not serve the video), or
 another meta command kept the config's lock for 10 s or the sign-in lock for

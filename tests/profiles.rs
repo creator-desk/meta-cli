@@ -238,6 +238,7 @@ fn without_the_key_no_platform_is_called_lapsed() {
         &["auth", "status", "--check"][..],
         &["posts", "list"],
         &["accounts", "list"],
+        &["comments", "unanswered"],
     ] {
         let (code, v) = env.json(args);
         assert_eq!(
@@ -247,6 +248,41 @@ fn without_the_key_no_platform_is_called_lapsed() {
         );
         assert!(v.get("platforms").is_none() && v.get("items").is_none(), "{v}");
     }
+}
+
+/// A sign-in and a stored secret ask for the vault's key first: no browser
+/// opens, and what comes on standard input is not read, which here is no
+/// secret and would be exit 2.
+#[test]
+fn a_secret_that_could_not_be_stored_is_not_asked_for() {
+    let env = Env::signed_in().with_hosting();
+    let key = env.vault_key_dir().join("vault-key");
+    std::fs::remove_file(&key).unwrap();
+    std::fs::create_dir(&key).unwrap();
+    for args in [
+        &["auth", "set-app", "--stdin"][..],
+        &["hosting", "set-r2", "--access-key-id", support::R2_KEY_ID, "--stdin"],
+    ] {
+        let out = env
+            .cmd()
+            .args(args)
+            .arg("--json")
+            .write_stdin("not a secret\n")
+            .output()
+            .unwrap();
+        let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(
+            (out.status.code(), v["error"]["reason"].as_str()),
+            (Some(1), Some("key_not_read")),
+            "{args:?}: {v}"
+        );
+    }
+    let before = env.server.requests().len();
+    let (code, out, err) = env.login(&[]);
+    assert_eq!(code, 1, "{out}\n{err}");
+    assert!(out.contains("key_not_read"), "{out}");
+    assert!(!err.contains("state="), "no address to sign in at: {err}");
+    assert_eq!(env.server.requests().len(), before);
 }
 
 /// The state a meta from before profiles left: its entries under their
