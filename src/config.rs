@@ -292,8 +292,9 @@ fn pre_profiles_path(store: &ConfigStore) -> Result<PathBuf, CliError> {
     Ok(path.with_file_name(name))
 }
 
-/// Keep a copy of the config before a write that takes the account settings meta 0.1 wrote off its top level, so going back to 0.1
-/// is a copy back (README: Rolling back). Only 0.1 writes them there, so
+/// Keep a copy of the config before a write that takes the account settings
+/// meta 0.1 wrote off its top level, so going back to 0.1 is a copy back
+/// (CHANGELOG: Rolling back to 0.1). Only 0.1 writes them there, so
 /// call it only while `file` has some. The copy is as 0.1 reads it, without
 /// `profiles`: no other account's settings go into it. It replaces, whole
 /// or not at all, a copy from an earlier upgrade: after a rollback the file

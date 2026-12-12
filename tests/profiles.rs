@@ -508,11 +508,47 @@ fn a_second_upgrade_replaces_the_copy_with_the_newer_state() {
     }
 }
 
-/// The documented rollback with an added profile beside the adopted one:
-/// save the config, go back to 0.1 (which drops `profiles`), upgrade, put
-/// the saved file back. Both profiles work, and the copy stays 0.1's.
+/// The `sh` blocks under "Rolling back to 0.1" in CHANGELOG.md: the way to
+/// 0.1, then the way back to the profiles.
+fn rollback_steps() -> [String; 2] {
+    let text = include_str!("../CHANGELOG.md");
+    let section = text.split_once("### Rolling back to 0.1").unwrap().1;
+    let section = section.split_once("\n### ").unwrap().0;
+    let blocks: Vec<String> = section
+        .split("```sh")
+        .skip(1)
+        .map(|block| block.split_once("```").unwrap().0.to_string())
+        .collect();
+    blocks.try_into().unwrap()
+}
+
+/// Run one of them as written, with `~/.config/meta` the test's directory;
+/// whether it succeeded.
+#[cfg(unix)]
+fn run_step(env: &Env, script: &str) -> bool {
+    let home = env.dir.join("shell-home");
+    let link = home.join(".config/meta");
+    if !link.exists() {
+        std::fs::create_dir_all(home.join(".config")).unwrap();
+        std::os::unix::fs::symlink(env.config_path().parent().unwrap(), &link).unwrap();
+    }
+    std::process::Command::new("sh")
+        .args(["-c", script])
+        .env("HOME", &home)
+        .output()
+        .unwrap()
+        .status
+        .success()
+}
+
+/// The documented rollback, each block run twice, with an added profile
+/// beside the adopted one: save the config, go back to 0.1 (which drops
+/// `profiles`), upgrade, put the saved file back. Both profiles work, and
+/// the copy is what 0.1 left last.
+#[cfg(unix)]
 #[test]
 fn the_saved_config_restores_every_profile_after_a_rollback() {
+    let [to_0_1, back] = rollback_steps();
     let env = Env::signed_in();
     let config = env.config_path();
     let backup = config.with_file_name("config.json.pre-profiles");
@@ -535,7 +571,6 @@ fn the_saved_config_restores_every_profile_after_a_rollback() {
     as_before_profiles(&env);
     let account = read(&config);
     ok(&["profiles", "adopt", "home"]);
-    ok(&["--profile", "home", "config", "set", "port", "50003"]);
     ok(&["--profile", "home", "config", "set", "page", "Example Studio"]);
     ok(&["profiles", "add", "work"]);
     let vault = meta::store::hermetic_vault(&env.dir.join("config/meta/vault"));
@@ -561,21 +596,29 @@ fn the_saved_config_restores_every_profile_after_a_rollback() {
     write(&cfg);
     signed_in("home");
     signed_in("work");
-    let (before, copy) = (read(&config), read(&backup));
+    let before = read(&config);
+    assert_eq!(read(&backup), account);
 
     // Roll back as documented; 0.1 then saves the file without `profiles`.
-    std::fs::copy(&config, &saved).unwrap();
-    std::fs::copy(&backup, &config).unwrap();
+    assert!(!run_step(&env, &back), "nothing is saved yet");
+    assert_eq!((read(&config), read(&backup)), (before.clone(), account.clone()));
+    assert!(run_step(&env, &to_0_1));
+    assert_eq!(read(&saved), before);
     let mut old = read(&config);
+    assert_eq!(old, account);
     assert!(old.get("profiles").is_none() && old.get("app_id").is_some(), "{old}");
     old["page"] = "Set In 0.1".into();
     write(&old);
+    assert!(!run_step(&env, &to_0_1), "the second run stops");
+    assert_eq!((read(&config), read(&saved)), (old.clone(), before.clone()));
 
     // Upgrade again: without the saved file no profile is known.
     let (code, _) = json_as(&env, "work", &["auth", "status"]);
     assert_eq!(code, 2);
-    std::fs::copy(&saved, &config).unwrap();
-    assert_eq!(read(&config), before);
+    assert!(run_step(&env, &back));
+    assert!(!saved.exists());
+    assert!(!run_step(&env, &back), "the second run stops");
+    assert_eq!((read(&config), read(&backup)), (before, old.clone()));
     signed_in("home");
     signed_in("work");
 
@@ -584,10 +627,47 @@ fn the_saved_config_restores_every_profile_after_a_rollback() {
     let (_, v) = json_as(&env, "home", &["config", "show"]);
     assert_eq!(v["page"], "Example Studio", "{v}");
     ok(&["--profile", "home", "config", "set", "page", "Later"]);
-    assert_eq!(read(&backup), copy);
+    assert_eq!(read(&backup), old);
     let out = env.bare_cmd().args(["profiles", "adopt", "other"]).output().unwrap();
     assert_ne!(out.status.code(), Some(0), "the older sign-in is home's already");
     signed_in("work");
+    // So another rollback goes to what 0.1 left last.
+    assert!(run_step(&env, &to_0_1));
+    assert_eq!(read(&config), old);
+}
+
+/// The same with no `config.json.pre-profiles`: nothing has moved since
+/// `adopt`, so 0.1 reads `config.json` as it is.
+#[cfg(unix)]
+#[test]
+fn the_rollback_steps_work_with_no_copy_to_restore() {
+    let [to_0_1, back] = rollback_steps();
+    let env = Env::signed_in();
+    as_before_profiles(&env);
+    env.bare_cmd().args(["profiles", "adopt", "home"]).assert().success();
+    let config = env.config_path();
+    let saved = config.with_file_name("config.json.profiles");
+    let backup = config.with_file_name("config.json.pre-profiles");
+    let read = |p: &std::path::Path| -> Value { serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap() };
+    let adopted = read(&config);
+    assert!(!backup.exists());
+    for _ in 0..2 {
+        assert!(!run_step(&env, &to_0_1), "there is no copy, then the second run stops");
+        assert_eq!((read(&config), read(&saved)), (adopted.clone(), adopted.clone()));
+    }
+    let mut old = adopted.clone();
+    old.as_object_mut().unwrap().remove("profiles");
+    assert!(
+        old.get("app_id").is_some(),
+        "0.1's settings are still at the top: {old}"
+    );
+    std::fs::write(&config, serde_json::to_string_pretty(&old).unwrap()).unwrap();
+
+    assert!(run_step(&env, &back));
+    assert!(!run_step(&env, &back));
+    assert_eq!((read(&config), read(&backup)), (adopted, old));
+    let (code, v) = json_as(&env, "home", &["posts", "list"]);
+    assert_eq!(code, 0, "{v}");
 }
 
 #[test]
