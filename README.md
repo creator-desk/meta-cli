@@ -68,22 +68,48 @@ under its name. Then pass `--profile <NAME>` everywhere meta is called.
 ### Rolling back to 0.1
 
 meta 0.1 reads the account settings (app ids, Page, Instagram and Threads
-ids, R2 bucket) at the top of `~/.config/meta/config.json`. Adopting changes
-none of that, but the adopted profile's first config write moves them under
-its name; just before that write meta copies the file to
-`config.json.pre-profiles` (one copy, replaced only when a later upgrade from
-0.1 moves settings again; `auth logout --forget`
-and `profiles remove` of that profile delete it, since it names the account). The vault entries are
-not moved at any point. To go back to 0.1:
+ids, R2 bucket) at the top of `~/.config/meta/config.json`. It knows no
+`profiles` section and drops it the first time it writes the file, and every
+profile's settings are in that section. So save the file first:
 
 ```sh
-cp ~/.config/meta/config.json.pre-profiles ~/.config/meta/config.json
+cd ~/.config/meta
+cp config.json config.json.profiles       # every profile's settings
+cp config.json.pre-profiles config.json   # 0.1's own; skip if there is none
 ```
 
-then install 0.1. Settings changed since the copy are lost and need setting
-again (`meta config set …`, `meta auth login`). Without a copy (no write since
-adopting) the file still works with 0.1 as it is. A profile added since
-keeps its entries under `<name>/…`, which 0.1 does not read.
+then install 0.1. `config.json.pre-profiles` is what 0.1 last left, without
+`profiles`. meta writes it just before the adopted profile's first change
+moves those settings under its name, and replaces it only when a later
+upgrade from 0.1 moves settings again. With no such file nothing has moved,
+and `config.json` works with 0.1 as it is. Settings changed since the copy
+need setting again for 0.1 (`meta config set …`, `meta auth login`). The
+vault entries are not moved at any point: 0.1 uses the adopted profile's, and
+does not read an added profile's, `<name>/…`.
+
+After upgrading again, put the saved file back instead of running
+`profiles adopt`:
+
+```sh
+cp ~/.config/meta/config.json.profiles ~/.config/meta/config.json
+meta profiles list
+meta --profile <NAME> auth status --check   # for each profile
+```
+
+That restores every profile and which one adopted the older sign-in, whose
+vault entries both versions share. What was changed in 0.1 meanwhile is not
+in the saved file:
+
+- settings: set them again with `--profile <NAME>`;
+- a sign-in to another account, an app change or an `auth logout`: run
+  `auth login` again for the adopted profile, after `auth set-app` if the app
+  changed;
+- `auth logout --forget`: in 0.1 it empties the whole vault, so every
+  profile needs `auth set-app`, `auth login` and `hosting set-r2` again.
+
+`config.json.profiles` names your accounts and meta never deletes it: delete
+it once the profiles work. `config.json.pre-profiles` goes with
+`auth logout --forget` or `profiles remove` of the adopted profile.
 
 ## Before the first sign-in: the owner's steps
 
@@ -311,6 +337,7 @@ TikTok and YouTube CLIs: `post-list/v1`, `post/v1`, `post-create/v1`,
 | Exit | Meaning |
 |---|---|
 | 0 | done |
+| 1 | the profile, or its app, was changed by another meta command meanwhile (run it again), or something else failed on this machine, such as a file that cannot be written |
 | 2 | bad input: a flag, an id, a video or caption a platform would refuse |
 | 3 | sign-in missing, expired or lacking a permission; the R2 token missing or refused; API access blocked by Meta |
 | 4 | no such post or comment |

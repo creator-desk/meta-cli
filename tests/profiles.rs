@@ -508,6 +508,88 @@ fn a_second_upgrade_replaces_the_copy_with_the_newer_state() {
     }
 }
 
+/// The documented rollback with an added profile beside the adopted one:
+/// save the config, go back to 0.1 (which drops `profiles`), upgrade, put
+/// the saved file back. Both profiles work, and the copy stays 0.1's.
+#[test]
+fn the_saved_config_restores_every_profile_after_a_rollback() {
+    let env = Env::signed_in();
+    let config = env.config_path();
+    let backup = config.with_file_name("config.json.pre-profiles");
+    let saved = config.with_file_name("config.json.profiles");
+    let read = |p: &std::path::Path| -> Value { serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap() };
+    let write = |v: &Value| std::fs::write(&config, serde_json::to_string_pretty(v).unwrap()).unwrap();
+    let ok = |args: &[&str]| {
+        env.bare_cmd().args(args).assert().success();
+    };
+    let signed_in = |name: &str| {
+        let (code, s) = json_as(&env, name, &["auth", "status"]);
+        assert_eq!(code, 0, "{s}");
+        let all = s["platforms"].as_array().unwrap();
+        assert!(!all.is_empty() && all.iter().all(|p| p["signed_in"] == true), "{s}");
+        let (code, v) = json_as(&env, name, &["posts", "list"]);
+        assert_eq!(code, 0, "{v}");
+    };
+
+    // `home` adopts 0.1's sign-in; `work` has its own copy of everything.
+    as_before_profiles(&env);
+    let account = read(&config);
+    ok(&["profiles", "adopt", "home"]);
+    ok(&["--profile", "home", "config", "set", "port", "50003"]);
+    ok(&["--profile", "home", "config", "set", "page", "Example Studio"]);
+    ok(&["profiles", "add", "work"]);
+    let vault = meta::store::hermetic_vault(&env.dir.join("config/meta/vault"));
+    for entry in meta::store::ENTRIES {
+        if let Some(v) = vault.get(entry).unwrap() {
+            vault.put(&format!("work/{entry}"), &v).unwrap();
+        }
+    }
+    let mut cfg = read(&config);
+    for key in [
+        "app_id",
+        "threads_app_id",
+        "page_id",
+        "page_name",
+        "ig_user_id",
+        "ig_username",
+        "threads_user_id",
+    ] {
+        if let Some(v) = account.get(key) {
+            cfg["profiles"]["work"][key] = v.clone();
+        }
+    }
+    write(&cfg);
+    signed_in("home");
+    signed_in("work");
+    let (before, copy) = (read(&config), read(&backup));
+
+    // Roll back as documented; 0.1 then saves the file without `profiles`.
+    std::fs::copy(&config, &saved).unwrap();
+    std::fs::copy(&backup, &config).unwrap();
+    let mut old = read(&config);
+    assert!(old.get("profiles").is_none() && old.get("app_id").is_some(), "{old}");
+    old["page"] = "Set In 0.1".into();
+    write(&old);
+
+    // Upgrade again: without the saved file no profile is known.
+    let (code, _) = json_as(&env, "work", &["auth", "status"]);
+    assert_eq!(code, 2);
+    std::fs::copy(&saved, &config).unwrap();
+    assert_eq!(read(&config), before);
+    signed_in("home");
+    signed_in("work");
+
+    // `home` still owns the bare entries, and nothing is left to move: a
+    // later write leaves the copy alone and 0.1's change does not come back.
+    let (_, v) = json_as(&env, "home", &["config", "show"]);
+    assert_eq!(v["page"], "Example Studio", "{v}");
+    ok(&["--profile", "home", "config", "set", "page", "Later"]);
+    assert_eq!(read(&backup), copy);
+    let out = env.bare_cmd().args(["profiles", "adopt", "other"]).output().unwrap();
+    assert_ne!(out.status.code(), Some(0), "the older sign-in is home's already");
+    signed_in("work");
+}
+
 #[test]
 fn changes_at_once_all_land() {
     let env = Env::new();

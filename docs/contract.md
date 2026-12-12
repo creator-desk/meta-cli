@@ -165,6 +165,12 @@ account, valid?, expires_at?, error?}]`; `--check` reads each account once
 to fill `valid`, and stops at one whose error is `access_blocked`, leaving
 `valid` out of the accounts after it.
 
+`auth-logout` is `{schema, facebook_deleted, threads_deleted, forgot,
+entries_cleared, key_removed}`. `--forget` removes the named profile's
+entries only, and `entries_cleared` counts them. `key_removed` is whether it
+also removed the vault's key, which happens only once no entry of any profile
+is left in the vault.
+
 ## Video hosting documents
 
 `hosting-status/v1` is `{schema, configured, provider, account_id, bucket,
@@ -186,11 +192,15 @@ fields with `token_stored`, whether this run stored a token.
 
 ## Exit codes
 
-0 done; 2 bad input; 3 sign-in missing, expired or short of a permission,
+0 done; 1 the profile, or its app, was changed by another meta command
+meanwhile (run it again), or something else failed on this machine, such as a
+file that cannot be written; 2 bad input; 3 sign-in missing, expired or short of a permission,
 or the R2 token missing or refused, or Meta has blocked API access (reason
 `access_blocked`); 4 no such post or comment; 5 Meta or R2
 refused or failed (reason `not_served`: a signed link serves another file;
-`not_public`: the bucket's public address does not serve the video); 6 a write needs `--force`. An error is `{"error": {"code",
+`not_public`: the bucket's public address does not serve the video), or
+another meta command kept the config's lock for 10 s or the sign-in lock for
+75 s (nothing written: run it again); 6 a write needs `--force`. An error is `{"error": {"code",
 "message", "reason"?, "remedy"?}}`.
 
 `access_blocked` means no call to any of the three platforms works until the
