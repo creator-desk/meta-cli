@@ -147,7 +147,8 @@ fn list(ctx: &Ctx, a: &ListArgs) -> Result<(), CliError> {
                 }
             }
             // One platform asked for: its failure is the answer.
-            Err(e) if platforms.len() == 1 || graph::is_blocked(&e) => return Err(e),
+            // So is the keychain's, which no platform reads without.
+            Err(e) if platforms.len() == 1 || graph::is_blocked(&e) || e.key_not_given() => return Err(e),
             Err(e) => warnings.push(("platform-failed".into(), format!("{}: {}", p.title(), e.message()))),
         }
     }

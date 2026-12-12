@@ -45,6 +45,7 @@ const COMMANDS: &[&[&str]] = &[
     &["profiles", "list"],
     &["profiles", "add"],
     &["profiles", "rename"],
+    &["profiles", "leftovers"],
     &["profiles", "remove"],
     &["profiles", "adopt"],
     &["self-update"],

@@ -24,11 +24,11 @@ pub fn run(ctx: &Ctx, cmd: &ConfigCmd) -> Result<(), CliError> {
             v["port"] = cfg.port().into();
             // With --profile, that profile's view: its own settings and this
             // machine's, without the other profiles'.
-            if let Some(name) = &ctx.profile {
+            if let Some(profile) = &ctx.profile {
                 if let Some(m) = v.as_object_mut() {
                     m.remove("profiles");
                 }
-                v["profile"] = name.as_str().into();
+                v["profile"] = profile.name().as_str().into();
             }
             output::emit(ctx.json(), "config", v, |v| output::kv(v, 0));
         }

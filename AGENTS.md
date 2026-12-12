@@ -14,7 +14,7 @@ piekstra-cli/1 and emits the `social/v1` profile's DTOs (docs/contract.md).
 |---|---|
 | `src/cli.rs` | The command tree |
 | `src/commands/mod.rs` | Dispatch, which commands need `--profile` (`needs_profile`), `Ctx` (the profile's view of the config and its vault entries), the hosts (Meta's, or the test root's) |
-| `src/commands/profiles.rs` | `profiles *` (cli-common's `ProfilesCommand`): the `ProfileHost`, a profile's vault entries moved and removed, the pre-profiles sign-in found for `adopt` |
+| `src/commands/profiles.rs` | `profiles *` (cli-common's `ProfilesCommand`): the `ProfileHost`, a profile's vault entries removed and, with no profile left, listed, the pre-profiles sign-in found for `adopt` |
 | `src/commands/record.rs` | A secret stored and what the config records of it, together or not at all |
 | `src/commands/auth.rs` | `auth *`: both sign-ins, status, logout, the apps' ids and secrets, the vault key |
 | `src/commands/sources.rs` | `Signed`: the stored sign-ins as API clients, the Threads token's renewal under the lock |
@@ -43,7 +43,9 @@ Every command that touches an account or its credentials needs `--profile
 lone profile never picked. `commands::needs_profile` decides which; the check
 runs in `commands::run` before any vault or network work. A profile's
 settings are `profiles.<name>` in the config (`config::Account`), its secrets
-the vault entries `<name>/<entry>` (`store::ENTRIES`). The profile that
+the vault entries `<storage name>/<entry>` (`store::ENTRIES`): the storage name
+(`StoredProfile::storage`) stays through a rename, so never build a key from
+the profile's name. The profile that
 adopted the pre-profiles sign-in (`profiles adopt`) reads the bare entry
 names and the old top-level settings; never rename or move them, and never
 touch the vault's keychain item. A message naming an account command uses
@@ -58,6 +60,11 @@ closure what that work relied on. Before a secret is stored at the end of
 such work, `Ctx::check_profile` confirms the profile is still there; store it with
 `record::store_and_record`, which takes it back when the config write fails. The lock
 is under `HOME`, so a test sets `HOME` as well as `XDG_CONFIG_HOME`.
+
+A key the keychain did not give (`CliError::key_not_given`: a dialog denied or
+not answered) is not a lost entry: a command that replaces one stops with
+nothing changed (`Store::held`). Ask `Store::before_signin` before a browser
+opens or a secret is read.
 
 ## Rules from the owner
 

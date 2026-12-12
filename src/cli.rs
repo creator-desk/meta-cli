@@ -49,8 +49,8 @@ pub enum Command {
     #[command(subcommand)]
     Auth(AuthCmd),
     /// The profiles on this machine, one account each: list, add, rename,
-    /// remove, and adopt the sign-in kept before meta had profiles. Needs no
-    /// --profile.
+    /// remove, adopt the sign-in kept before meta had profiles, and list or
+    /// remove what no profile has (leftovers). Needs no --profile.
     #[command(subcommand)]
     Profiles(ProfilesCommand),
     /// What the owner sets up at developers.facebook.com for meta: the app,

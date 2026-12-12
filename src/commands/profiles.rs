@@ -1,18 +1,20 @@
-//! `meta profiles list|add|rename|remove|adopt` (cli-common's
-//! `ProfilesCommand`), and what meta keeps under a profile's name.
+//! `meta profiles list|add|rename|remove|adopt|leftovers` (cli-common's
+//! `ProfilesCommand`), and what meta keeps for a profile.
 //!
 //! A profile is one account: a Facebook Page with its Instagram account,
 //! a Threads profile, the apps they sign in through and the R2 bucket. Its
 //! settings are `profiles.<name>` in the config ([`Account`]) and its
-//! secrets the vault entries `<name>/<entry>` ([`store::ENTRIES`]). The
-//! sign-in meta kept before it had profiles is the same entries under their
+//! secrets the vault entries `<storage name>/<entry>` ([`store::ENTRIES`]),
+//! which a rename does not move. The sign-in meta kept before it had profiles is the same entries under their
 //! bare names and the account fields at the top of the config; `adopt`
 //! names it without moving anything, so no keychain item changes.
 
+use pk_cli_auth::profile::{remove_vault_leftover, vault_leftovers};
 use pk_cli_auth::refresh_lock::RefreshLock;
-use pk_cli_auth::vault::{ProfileMove, Vault};
-use pk_cli_config::profile::command::{self, update_in, Change, ProfileHost, ProfilesCommand};
-use pk_cli_config::profile::{ProfileName, Profiles};
+use pk_cli_auth::vault::Vault;
+use pk_cli_config::profile::command::{self, update_in, Change, DropEntry, ProfileHost, ProfilesCommand};
+use pk_cli_config::profile::leftovers::{Leftover, Leftovers, LeftoversArgs};
+use pk_cli_config::profile::{DefaultHelp, Profiles, StoredProfile};
 use pk_cli_config::ConfigStore;
 use pk_cli_core::CliError;
 
@@ -43,8 +45,8 @@ pub fn run(ctx: &Ctx, cmd: &ProfilesCommand) -> Result<(), CliError> {
 pub struct Host<'a> {
     pub config: &'a ConfigStore,
     pub vault: &'a Vault,
-    /// The lock a token's renewal and every sign-in write take, so a move or
-    /// a removal comes after one in flight and takes what it stored.
+    /// The lock a token's renewal and every sign-in write take, so a removal
+    /// comes after one in flight and takes what it stored.
     pub lock: RefreshLock,
 }
 
@@ -57,6 +59,8 @@ impl Host<'_> {
 }
 
 impl ProfileHost for Host<'_> {
+    type Help = DefaultHelp;
+
     fn bin(&self) -> &str {
         BIN
     }
@@ -76,52 +80,49 @@ impl ProfileHost for Host<'_> {
         update_in(self.config, |cfg: &mut Config| &mut cfg.profiles, change)
     }
 
-    fn rename_data(&self, from: &ProfileName, to: &ProfileName) -> Result<(), CliError> {
-        let cfg: Config = self.config.load()?;
-        if cfg.profiles.legacy_credential(from).is_some() {
-            // The adopted sign-in stays under its bare names: the profile
-            // points at them, whatever it is called.
-            return Ok(());
-        }
-        // `hold`, which runs it once, after a renewal in flight has stored.
-        let moved = self
-            .lock
-            .hold(|| self.vault.rename_profile(from.as_str(), to.as_str()))?;
-        report(&moved, self.vault);
-        Ok(())
-    }
-
-    fn remove_data(&self, name: &ProfileName, legacy: Option<&str>) -> Result<(), CliError> {
-        if legacy.is_some() {
-            // The adopted sign-in: the account fields still at the top of
-            // the config, the copy kept for a rollback, then its bare entries. Each step is safe to run
-            // again (settings already cleared, an entry already gone), and
-            // the profile stays in the config until both are done, still
-            // pointing at the sign-in, so a re-run after a failure finishes.
-            // The sign-in is this profile's only while it still points at
-            // it: renamed meanwhile, it is another's, and nothing goes.
+    /// By name, so it needs no vault key: a lost one must not keep a profile
+    /// from being removed. Each step is safe to run again, and the profile stays
+    /// in the config until all are done, so a run after a failure finishes.
+    fn remove_data(&self, gone: &StoredProfile, drop_entry: DropEntry<'_>) -> Result<(), CliError> {
+        let delete = || {
+            self.vault.remove_entries(gone.storage(), &ENTRIES)?;
+            if gone.legacy_credential().is_none() {
+                return Ok(());
+            }
+            // The adopted sign-in: the account fields still at the top of the
+            // config, the copy kept for a rollback, which names the account
+            // too, then its bare entries.
             self.config.update(|cfg: &mut Config| {
-                if cfg.profiles.legacy_credential(name).is_none() {
-                    return Err(CliError::Other(format!(
-                        "profile `{name}` was changed by another command meanwhile; nothing was removed"
-                    ))
-                    .with_remedy(format!("`{BIN} profiles list`, then run this again")));
+                if cfg.profiles.holder(gone).is_ok() {
+                    cfg.set_account(Account::default());
                 }
-                cfg.set_account(Account::default());
                 Ok(())
             })?;
-            // The copy for a rollback names the account too.
             crate::config::remove_pre_profiles(self.config)?;
-            return self.lock.forget(|| {
-                for e in ENTRIES {
-                    self.vault.delete(e)?;
-                }
-                Ok(())
-            });
-        }
-        let removed = self.lock.forget(|| self.vault.remove_profile(name.as_str()))?;
-        report(&removed, self.vault);
-        Ok(())
+            for e in ENTRIES {
+                self.vault.delete(e)?;
+            }
+            Ok(())
+        };
+        self.lock.forget_then(delete, drop_entry)
+    }
+
+    /// The vault's entries: meta keeps nothing else for a profile.
+    fn leftovers(&self, args: &LeftoversArgs, found: &mut Leftovers) -> Result<(), CliError> {
+        vault_leftovers(self.vault, args, &[], found)
+    }
+
+    fn remove_leftover(&self, left: &Leftover) -> Result<(), CliError> {
+        self.lock
+            .forget(|| {
+                remove_vault_leftover(self.vault, left)?;
+                self.vault.clear_if_empty()
+            })
+            .map(drop)
+    }
+
+    fn leftovers_failure(&self, e: CliError) -> CliError {
+        store::remedied(e, self.vault.dir())
     }
 
     /// The first of meta's entries ([`ENTRIES`]: `facebook-session`, then
@@ -147,7 +148,7 @@ pub fn anything_kept(cfg: &Config, vault: &Vault) -> Result<bool, CliError> {
     let mut prefixes = vec![String::new()];
     for name in cfg.profiles.names() {
         if cfg.profiles.legacy_credential(name).is_none() {
-            prefixes.push(format!("{name}/"));
+            prefixes.push(cfg.profiles.stored(name)?.storage().entry(""));
         }
     }
     for p in &prefixes {
@@ -160,23 +161,11 @@ pub fn anything_kept(cfg: &Config, vault: &Vault) -> Result<bool, CliError> {
     Ok(false)
 }
 
-/// Say so when the vault holds files that do not decrypt: a rename or a
-/// removal cannot tell whose they are, and leaves them.
-fn report(m: &ProfileMove, vault: &Vault) {
-    if m.unreadable > 0 {
-        eprintln!(
-            "warning: {} file(s) in {} do not decrypt and were left as they are, since meta cannot tell whose \
-             they are",
-            m.unreadable,
-            vault.dir().display()
-        );
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use pk_cli_auth::vault::MemoryKeys;
+    use pk_cli_config::profile::ProfileName;
     use pk_cli_secrets::Secret;
     use std::path::PathBuf;
     use std::sync::Arc;
@@ -227,13 +216,13 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    #[test]
-    fn rename_moves_a_profiles_entries_and_leaves_the_adopted_ones() {
-        let dir = tmp("rename");
-        let vault = Vault::new(MemoryKeys::new(), dir.join("vault"));
+    /// Profiles `work` and the adopted `home` in a directory of the test's own,
+    /// each with two entries.
+    fn both(dir: &std::path::Path, keys: &Arc<MemoryKeys>) -> (ConfigStore, Vault, StoredProfile, StoredProfile) {
+        let vault = Vault::new(keys.clone(), dir.join("vault"));
         let config = ConfigStore::new(BIN)
             .with_override(Some(dir.join("config.json")))
-            .with_lock_dir(&dir);
+            .with_lock_dir(dir);
         let mut cfg = Config {
             page_id: Some("100000000000001".into()),
             ..Config::default()
@@ -241,155 +230,155 @@ mod tests {
         cfg.profiles.add(name("work"));
         cfg.profiles.adopt_legacy(name("home"), store::FACEBOOK).unwrap();
         config.save(&cfg).unwrap();
-        put(&vault, "work/facebook-session");
-        put(&vault, "work/r2-credentials");
-        put(&vault, store::FACEBOOK);
+        let stored = |n| cfg.profiles.stored(&name(n)).unwrap();
+        let (work, home) = (stored("work"), stored("home"));
+        for e in [store::FACEBOOK, store::R2] {
+            put(&vault, &work.storage().entry(e));
+            put(&vault, e);
+        }
+        (config, vault, work, home)
+    }
+
+    fn run_as(host: &Host<'_>, cmd: ProfilesCommand) -> Result<(), CliError> {
+        let common = pk_cli_core::CommonArgs {
+            json: true,
+            quiet: true,
+            ..Default::default()
+        };
+        command::run(&cmd, host, &common)
+    }
+
+    fn remove(host: &Host<'_>, name: &str) -> Result<(), CliError> {
+        run_as(
+            host,
+            ProfilesCommand::Remove {
+                name: name.into(),
+                force: true,
+            },
+        )
+    }
+
+    #[test]
+    fn a_rename_moves_nothing_and_a_removal_takes_the_profiles_own() {
+        let dir = tmp("rename");
+        let keys = Arc::new(MemoryKeys::new());
+        let (config, vault, work, _) = both(&dir, &keys);
         let host = Host {
             config: &config,
             vault: &vault,
             lock: RefreshLock::at(dir.join("token-refresh.lock")),
         };
+        let before = vault.names().unwrap();
+        for (from, to) in [("work", "job"), ("home", "house")] {
+            run_as(
+                &host,
+                ProfilesCommand::Rename {
+                    from: from.into(),
+                    to: to.into(),
+                },
+            )
+            .unwrap();
+        }
+        assert_eq!(vault.names().unwrap(), before);
+        let job = host.load().unwrap().stored(&name("job")).unwrap();
+        assert_eq!(job.storage(), work.storage());
 
-        host.rename_data(&name("work"), &name("job")).unwrap();
-        assert_eq!(
-            vault.names().unwrap(),
-            vec!["facebook-session", "job/facebook-session", "job/r2-credentials"]
-        );
-        host.rename_data(&name("home"), &name("house")).unwrap();
-        assert!(vault.contains(store::FACEBOOK).unwrap());
-
-        // Removing a profile takes its entries; removing the adopted one
-        // takes the bare entries and the old top-level account fields.
-        host.remove_data(&name("job"), None).unwrap();
-        assert_eq!(vault.names().unwrap(), vec!["facebook-session"]);
-        host.remove_data(&name("home"), Some(store::FACEBOOK)).unwrap();
+        // With the key lost, as with it there.
+        let lost = Vault::new(MemoryKeys::new(), dir.join("vault"));
+        let host = Host {
+            config: &config,
+            vault: &lost,
+            lock: RefreshLock::at(dir.join("token-refresh.lock")),
+        };
+        remove(&host, "job").unwrap();
+        assert_eq!(vault.names().unwrap(), vec![store::FACEBOOK, store::R2]);
+        assert!(config.load::<Config>().unwrap().page_id.is_some());
+        remove(&host, "house").unwrap();
         assert!(vault.names().unwrap().is_empty());
         let after: Config = config.load().unwrap();
-        assert_eq!(after.page_id, None);
-        assert_eq!(
-            after.profiles.names().count(),
-            2,
-            "the command removes the config entry"
-        );
+        assert!(after.page_id.is_none() && after.profiles.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// A removal of the adopted profile that fails after its first step (the
-    /// top-level settings cleared, the keychain then out of reach) finishes
-    /// when run again, with entries already gone counted as done. The copy
-    /// kept for a rollback goes with the account.
+    /// A removal of the adopted profile that fails partway (the keychain out of
+    /// reach) keeps it listed and finishes when run again. The copy kept for a
+    /// rollback goes with the account.
     #[test]
     fn removing_the_adopted_profile_resumes_after_a_failure() {
         let dir = tmp("remove-resume");
         let keys = Arc::new(MemoryKeys::new());
-        let vault = Vault::new(keys.clone(), dir.join("vault"));
-        let config = ConfigStore::new(BIN)
-            .with_override(Some(dir.join("config.json")))
-            .with_lock_dir(&dir);
-        let mut cfg = Config {
-            app_id: Some("100000000000009".into()),
-            ..Config::default()
-        };
-        cfg.profiles.adopt_legacy(name("home"), store::FACEBOOK).unwrap();
-        config.save(&cfg).unwrap();
-        put(&vault, store::FACEBOOK);
-        put(&vault, store::APP_SECRET);
+        let (config, vault, work, _) = both(&dir, &keys);
         let backup = dir.join("config.json.pre-profiles");
-        crate::config::backup_pre_profiles(&config, &cfg).unwrap();
+        crate::config::backup_pre_profiles(&config, &config.load().unwrap()).unwrap();
         let kept: Config = serde_json::from_slice(&std::fs::read(&backup).unwrap()).unwrap();
-        assert_eq!(kept.app_id.as_deref(), Some("100000000000009"));
+        assert_eq!(kept.page_id.as_deref(), Some("100000000000001"));
         assert!(kept.profiles.is_empty(), "0.1 wrote none");
         let host = Host {
             config: &config,
             vault: &vault,
             lock: RefreshLock::at(dir.join("token-refresh.lock")),
         };
-
         keys.cut_off();
-        assert!(host.remove_data(&name("home"), Some(store::FACEBOOK)).is_err());
-        let after: Config = config.load().unwrap();
-        assert_eq!(after.app_id, None, "the first step ran");
-        assert!(vault.contains(store::FACEBOOK).unwrap(), "the entries are still there");
+        assert!(remove(&host, "home").is_err());
+        assert!(host.load().unwrap().contains(&name("home")));
+        keys.reconnect();
+        // An entry that is gone already is no obstacle.
+        vault.delete(store::FACEBOOK).unwrap();
+        remove(&host, "home").unwrap();
         assert!(!backup.exists());
-
-        keys.reconnect();
-        vault.delete(store::APP_SECRET).unwrap();
-        host.remove_data(&name("home"), Some(store::FACEBOOK)).unwrap();
-        assert!(vault.names().unwrap().is_empty());
-        // Run once more: nothing left to do is not an error.
-        host.remove_data(&name("home"), Some(store::FACEBOOK)).unwrap();
+        assert_eq!(host.load().unwrap().names().count(), 1);
+        let left = vault.names().unwrap();
+        assert!(left.len() == 2 && left.iter().all(|e| e.starts_with(work.storage().as_str())));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// A rename that fails partway (the keychain out of reach) moves nothing
-    /// for good and finishes when run again.
+    /// With the lock another process's, the entries go and the profile stays
+    /// listed, so the same command finishes it.
     #[test]
-    fn a_rename_resumes_after_a_failure() {
-        let dir = tmp("rename-resume");
+    fn a_removal_without_the_lock_keeps_the_profile_listed() {
+        let dir = tmp("remove-lock");
         let keys = Arc::new(MemoryKeys::new());
-        let vault = Vault::new(keys.clone(), dir.join("vault"));
-        let config = ConfigStore::new(BIN)
-            .with_override(Some(dir.join("config.json")))
-            .with_lock_dir(&dir);
-        let mut cfg = Config::default();
-        cfg.profiles.add(name("work"));
-        config.save(&cfg).unwrap();
-        put(&vault, "work/facebook-session");
-        put(&vault, "work/threads-session");
+        let (config, vault, _, _) = both(&dir, &keys);
+        let lock = RefreshLock::at(dir.join("token-refresh.lock"));
         let host = Host {
             config: &config,
             vault: &vault,
-            lock: RefreshLock::at(dir.join("token-refresh.lock")),
+            lock: lock.clone().wait_at_most(std::time::Duration::from_millis(50)),
         };
-        keys.cut_off();
-        assert!(host.rename_data(&name("work"), &name("job")).is_err());
-        keys.reconnect();
-        // One entry already moved by an earlier, interrupted run.
-        let v = vault.get("work/threads-session").unwrap().unwrap();
-        vault.put("job/threads-session", &v).unwrap();
-        host.rename_data(&name("work"), &name("job")).unwrap();
-        assert_eq!(
-            vault.names().unwrap(),
-            vec!["job/facebook-session", "job/threads-session"]
-        );
+        let e = lock.hold(|| Ok(remove(&host, "work"))).unwrap().unwrap_err();
+        assert_eq!(e.exit_code(), 5);
+        assert_eq!(vault.names().unwrap().len(), 2);
+        assert!(host.load().unwrap().contains(&name("work")));
+        remove(&host, "work").unwrap();
+        assert!(!host.load().unwrap().contains(&name("work")));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// A token renewal in flight when a rename starts stores into the old
-    /// entry: the rename waits for it and moves what it stored.
+    /// What no profile has is listed and removed alone, and an unadopted 0.1
+    /// sign-in is no leftover.
     #[test]
-    fn a_rename_waits_for_a_renewal_and_moves_what_it_stored() {
-        let dir = tmp("rename-renewal");
-        let vault = Vault::new(MemoryKeys::new(), dir.join("vault"));
-        let config = ConfigStore::new(BIN)
-            .with_override(Some(dir.join("config.json")))
-            .with_lock_dir(&dir);
+    fn leftovers_are_the_entries_no_profile_has() {
+        let dir = tmp("leftovers");
+        let keys = Arc::new(MemoryKeys::new());
+        let (config, vault, work, _) = both(&dir, &keys);
         config
-            .update(|c: &mut Config| Ok(c.profiles.add(name("work"))))
+            .update(|c: &mut Config| Ok(c.profiles.remove(&name("work"))))
             .unwrap();
-        put(&vault, "work/threads-session");
+        config
+            .update(|c: &mut Config| Ok(c.profiles.remove(&name("home"))))
+            .unwrap();
         let host = Host {
             config: &config,
             vault: &vault,
             lock: RefreshLock::at(dir.join("token-refresh.lock")),
         };
-        let renewal = RefreshLock::at(dir.join("token-refresh.lock"));
-        let (held, holding) = std::sync::mpsc::channel();
-        std::thread::scope(|s| {
-            s.spawn(|| {
-                renewal
-                    .hold(|| {
-                        held.send(()).unwrap();
-                        std::thread::sleep(std::time::Duration::from_millis(300));
-                        vault.put("work/threads-session", &Secret::new("renewed"))
-                    })
-                    .unwrap();
-            });
-            holding.recv().unwrap();
-            host.rename_data(&name("work"), &name("job")).unwrap();
-        });
-        assert_eq!(vault.names().unwrap(), vec!["job/threads-session"]);
-        assert_eq!(vault.get("job/threads-session").unwrap().unwrap().expose(), "renewed");
+        let mut found = Leftovers::new(BIN, &host.load().unwrap()).unwrap();
+        host.leftovers(&LeftoversArgs::default(), &mut found).unwrap();
+        let left = found.list().leftovers;
+        assert_eq!(left.len(), 1);
+        assert_eq!((&left[0].storage_name, left[0].entries), (work.storage(), 2));
+        host.remove_leftover(&left[0]).unwrap();
+        assert_eq!(vault.names().unwrap(), vec![store::FACEBOOK, store::R2]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

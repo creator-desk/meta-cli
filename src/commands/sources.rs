@@ -3,7 +3,7 @@
 //! token, and the Threads profile through the Threads API, its token renewed
 //! under the family's refresh lock when it is due.
 
-use pk_cli_auth::refresh_lock::RefreshLock;
+use pk_cli_auth::refresh_lock::{RefreshLock, Renewing};
 use pk_cli_core::transport::{HttpRequest, HttpResponse};
 use pk_cli_core::{block_on, CliError, Reason};
 use pk_cli_http::BlockingTransport;
@@ -21,12 +21,6 @@ pub const THREADS_RENEW_WITHIN: u64 = 30 * 24 * 3600;
 
 /// A Threads token is not renewed before it is this old.
 pub const THREADS_MIN_AGE: u64 = 24 * 3600;
-
-/// The stored sign-in is for another account than the profile's settings name
-/// (a config restored after another sign-in, for one: CHANGELOG, Rolling back
-/// to 0.1). Every call with a sign-in checks first, since `auth status` shows
-/// the settings' account and a post goes to the sign-in's.
-pub const ACCOUNT_MISMATCH: Reason = Reason::Provider("account_mismatch");
 
 /// What a signed-in run borrows.
 pub struct Signed {
@@ -169,7 +163,10 @@ impl Signed {
 
     /// Renew the Threads token under the lock, unless another process did.
     pub fn renew_threads(&self) -> Result<ThreadsSession, CliError> {
+        // The settings as this run read them at its start.
+        let ours = |latest: &ThreadsSession| Ok(self.cfg.threads_user_id.as_deref() == Some(&latest.user_id));
         self.lock.renew(
+            Renewing::For(&ours),
             || {
                 self.store.threads()?.ok_or_else(|| {
                     CliError::Auth("the Threads sign-in was removed".into())
@@ -204,7 +201,10 @@ impl Signed {
     }
 }
 
-/// Refuse a sign-in for another account than the settings name.
+/// Refuse a sign-in for another account than the settings name (a config
+/// restored after another sign-in, for one: CHANGELOG, Rolling back to 0.1).
+/// Every call with a sign-in checks first, since `auth status` shows the
+/// settings' account and a post goes to the sign-in's.
 fn same_account(only: &str, what: &str, signed_in: Option<&str>, named: Option<&str>) -> Result<(), CliError> {
     if signed_in == named {
         return Ok(());
@@ -214,7 +214,7 @@ fn same_account(only: &str, what: &str, signed_in: Option<&str>, named: Option<&
         signed_in.unwrap_or("none"),
         named.unwrap_or("none")
     ))
-    .because(ACCOUNT_MISMATCH)
+    .because(Reason::AccountMismatch)
     .with_remedy(format!(
         "`{CMD} auth login --only {only}`, to the account this profile is for"
     )))
@@ -257,30 +257,40 @@ mod tests {
         }
     }
 
-    /// A command still running when its profile is renamed or removed stores
-    /// nothing under the old name: the renewal finds the sign-in gone.
+    /// A command still running when its profile is removed stores nothing: the
+    /// renewal finds the sign-in gone. One signed in to another account
+    /// meanwhile is not renewed or used.
     #[test]
-    fn a_renewal_never_brings_back_a_sign_in_that_is_gone() {
+    fn a_renewal_never_brings_back_a_sign_in_or_takes_anothers() {
         use pk_cli_auth::vault::{MemoryKeys, Vault};
         let dir = std::env::temp_dir().join(format!("meta-renew-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let store = Store::with_vault(Vault::new(MemoryKeys::new(), dir.join("vault"))).for_profile(Some("work"));
+        let ctx = super::super::test_ctx(&dir, "work");
+        let vault = Vault::new(MemoryKeys::new(), dir.join("vault"));
+        let store = Store::with_vault(vault).for_profile(Some(ctx.profile().unwrap().storage()));
         let mut old = s(1, Some(now() + 3600));
         assert!(due(&old, now()));
         old.access_token = "synthetic-old".into();
         store.set_threads(&old).unwrap();
-        let ctx = super::super::test_ctx(&dir, "work");
+        let cfg = Config {
+            threads_user_id: Some("1".into()),
+            ..Config::default()
+        };
         let signed = Signed {
             transport: BlockingTransport::new().unwrap(),
             store: store.clone(),
             lock: RefreshLock::at(dir.join("token-refresh.lock")),
-            cfg: Config::default(),
+            cfg,
             hosts: ctx.hosts(&Config::default()),
         };
-        store.vault().rename_profile("work", "job").unwrap();
+        old.user_id = "2".into();
+        store.set_threads(&old).unwrap();
+        let e = signed.renew_threads().unwrap_err();
+        assert_eq!(e.reason(), Some(Reason::AccountMismatch));
+        assert!(store.delete(store::THREADS).unwrap());
         assert_eq!(signed.renew_threads().unwrap_err().reason(), Some(Reason::NoCredential));
-        assert_eq!(store.vault().names().unwrap(), vec!["job/threads-session"]);
+        assert!(store.vault().names().unwrap().is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

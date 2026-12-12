@@ -6,12 +6,12 @@
 |---|---|
 | The Meta app id, the Threads app id, the Page chosen, the Graph API version, the redirect page and the listener's port; the Page's, Instagram account's and Threads profile's ids and names | `~/.config/meta/config.json` (owner-only) |
 | A copy of the same settings as meta 0.1 left them (the app ids, the Page's, Instagram account's and Threads profile's ids and names, the R2 account id and bucket; no secret), for a rollback | `~/.config/meta/config.json.pre-profiles` (owner-only), from the adopted profile's first change, or the steps back from a rollback (CHANGELOG.md), until `auth logout --forget` or `profiles remove` of that profile |
-| The Meta app's secret | the vault entry `<profile>/app-secret` |
-| The Threads app's secret | the vault entry `<profile>/threads-app-secret` |
-| The Facebook sign-in: the long-lived user token, the Page's token, the Instagram account | the vault entry `<profile>/facebook-session` |
-| The Threads sign-in | the vault entry `<profile>/threads-session` |
+| The Meta app's secret | the vault entry `<storage name>/app-secret` |
+| The Threads app's secret | the vault entry `<storage name>/threads-app-secret` |
+| The Facebook sign-in: the long-lived user token, the Page's token, the Instagram account | the vault entry `<storage name>/facebook-session` |
+| The Threads sign-in | the vault entry `<storage name>/threads-session` |
 | The R2 account id and bucket, for Threads videos | `~/.config/meta/config.json` |
-| The R2 API token: its access key id and secret | the vault entry `<profile>/r2-credentials` |
+| The R2 API token: its access key id and secret | the vault entry `<storage name>/r2-credentials` |
 | The vault's key | the Keychain, service `piekstra.meta`, account `vault-key` |
 
 The profile that adopted the sign-in from before profiles (`meta profiles

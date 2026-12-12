@@ -35,8 +35,9 @@ exits 2 and lists the profiles there are.
 ```sh
 meta profiles list                  # the names; needs no --profile
 meta profiles add work              # then set the apps and sign in as below
-meta profiles rename work studio    # moves its sign-ins and settings
+meta profiles rename work studio    # it keeps its sign-ins and settings
 meta profiles remove studio         # with its sign-ins; asks first (--force)
+meta profiles leftovers             # what no profile has; --remove <STORAGE_NAME>
 meta --profile work posts list
 ```
 
@@ -48,9 +49,17 @@ and `config unset` for this machine's keys (`graph_version`, `redirect_page`,
 `port`). The Page or account a command reads within a profile stays a flag:
 `--platform`, and `page` in the profile's settings.
 
-A profile's secrets are vault entries under its name (`<profile>/…`), all
-under the vault's one Keychain item, so adding a profile asks the Keychain
-for nothing new.
+A profile's secrets are vault entries under its storage name (`storage_name`
+in the config), all under the vault's one Keychain item, so adding a profile
+asks the Keychain for nothing new. The storage name is drawn when the profile is
+added and stays through a rename, so a new profile never finds what an earlier
+one of its name left. `profiles leftovers` lists what is kept under a storage
+name no profile has, and `--remove <STORAGE_NAME>` deletes it (exit 4 when
+there is none).
+
+A keychain dialog that is denied or not answered fails the whole command with
+`reason: key_not_read`, also `auth status --check` and `hosting status
+--check`: nothing is lost, and no new sign-in is needed.
 
 ### Upgrading from meta 0.1
 
@@ -300,8 +309,8 @@ TikTok and YouTube CLIs: `post-list/v1`, `post/v1`, `post-create/v1`,
 | 1 | the profile, or its app, was changed by another meta command meanwhile (run it again), or something else failed on this machine, such as a file that cannot be written |
 | 2 | bad input: a flag, an id, a video or caption a platform would refuse |
 | 3 | sign-in missing, expired, lacking a permission or for another account than the profile's settings name; the R2 token missing or refused; API access blocked by Meta |
-| 4 | no such post or comment |
-| 5 | Meta or R2 refused or failed: a rate limit, a video it could not process, an address that does not serve the video; or another meta command kept the config's lock for 10 s or the sign-in lock for 75 s (run it again) |
+| 4 | no such post or comment, or no such leftover to remove |
+| 5 | Meta or R2 refused or failed: a rate limit, a video it could not process, an address that does not serve the video; or another meta command kept the config's lock for 10 s or the sign-in lock for 75 s (run it again); or the keychain cannot be reached from this session (`reason: keychain_unreachable`: run it from one that reaches it; no new sign-in is needed) |
 | 6 | a write needs `--force` (no terminal to ask on) |
 
 Meta sometimes blocks API access until the account's owner confirms

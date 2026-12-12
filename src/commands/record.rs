@@ -2,19 +2,13 @@
 //! together: when the second step fails, the first is put back.
 
 use pk_cli_auth::refresh_lock::RefreshLock;
+use pk_cli_auth::vault::Held;
 use pk_cli_core::CliError;
 use pk_cli_secrets::Secret;
 
 use super::Ctx;
 use crate::config::Config;
 use crate::store::Store;
-
-/// What an entry held before this run wrote it.
-enum Before {
-    Held(Option<Secret>),
-    /// It did not read, so there is nothing to put back.
-    Unreadable,
-}
 
 /// Store a secret in `name` with `put`, then `record` it in the config.
 ///
@@ -35,7 +29,12 @@ pub fn store_and_record<R>(
 ) -> Result<R, CliError> {
     let write = || {
         ctx.check_profile()?;
-        let before = store.secret(name).map_or(Before::Unreadable, Before::Held);
+        // One that is lost has nothing to put back. A key that was not given is
+        // an error: the entry may be fine.
+        let before = match store.held(name)? {
+            Held::Is(old) => Some(old),
+            Held::Nothing | Held::Lost(_) => None,
+        };
         put()?;
         Ok((before, store.secret(name)?))
     };
@@ -45,7 +44,7 @@ pub fn store_and_record<R>(
         lock.hold(write)?
     };
     ctx.update_config(record).inspect_err(|_| {
-        match lock.hold(|| put_back(ctx, store, name, &before, written.as_ref())) {
+        match lock.hold(|| put_back(ctx, store, name, before.as_ref(), written.as_ref())) {
             Ok(true) => {
                 ctx.note("warning: what was just stored in the vault is taken back, as it could not be recorded")
             }
@@ -60,19 +59,23 @@ pub fn store_and_record<R>(
 
 /// Put the entry back as it was before this run; `false` when it no longer
 /// holds what this run wrote. An entry of a profile that is gone is removed
-/// rather than restored. (An adopted sign-in whose profile was renamed is
-/// still that profile's, so it is restored.)
-fn put_back(ctx: &Ctx, store: &Store, name: &str, before: &Before, written: Option<&Secret>) -> Result<bool, CliError> {
+/// rather than restored.
+fn put_back(
+    ctx: &Ctx,
+    store: &Store,
+    name: &str,
+    before: Option<&Secret>,
+    written: Option<&Secret>,
+) -> Result<bool, CliError> {
     if store.secret(name)?.as_ref().map(Secret::expose) != written.map(Secret::expose) {
         return Ok(false);
     }
     let owned = match ctx.config_file() {
-        Ok(file) if ctx.adopted => file.profiles.legacy_owner().is_some(),
-        Ok(_) => ctx.check_profile().is_ok(),
+        Ok(file) => ctx.name_now(&file).is_ok(),
         Err(_) => true,
     };
     match before {
-        Before::Held(Some(old)) if owned => store.set_secret(name, old)?,
+        Some(old) if owned => store.set_secret(name, old)?,
         _ => {
             store.delete(name)?;
         }
@@ -86,7 +89,6 @@ mod tests {
     use crate::commands::test_ctx;
     use crate::store::THREADS;
     use pk_cli_auth::vault::{MemoryKeys, Vault};
-    use pk_cli_config::profile::ProfileName;
 
     fn secret(s: &str) -> Secret {
         Secret::new(s.to_string())
@@ -102,11 +104,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let ctx = test_ctx(&dir, "work");
-        let work = ProfileName::parse("work").unwrap();
-        ctx.store_cfg
-            .update(|c: &mut Config| Ok(c.profiles.add(work.clone())))
-            .unwrap();
-        let store = Store::with_vault(Vault::new(MemoryKeys::new(), dir.join("vault"))).for_profile(Some("work"));
+        let vault = Vault::new(MemoryKeys::new(), dir.join("vault"));
+        let store = Store::with_vault(vault).for_profile(Some(ctx.profile().unwrap().storage()));
         if let Some(old) = old {
             store.set_secret(THREADS, &secret(old)).unwrap();
         }
@@ -140,6 +139,44 @@ mod tests {
     fn one_another_command_stored_since_is_left() {
         let other = |_: &Ctx, s: &Store| s.set_secret(THREADS, &secret("theirs")).unwrap();
         assert_eq!(after_failure("theirs", Some("old"), other).as_deref(), Some("theirs"));
+    }
+
+    /// A key that is not given stops it before anything is written: the entry
+    /// it would replace may be fine. One that does not read is replaced.
+    #[test]
+    fn a_key_that_is_not_given_writes_nothing_and_a_lost_entry_is_replaced() {
+        use pk_cli_auth::vault::Refusal;
+        let dir = std::env::temp_dir().join(format!("meta-record-held-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let ctx = test_ctx(&dir, "work");
+        let keys = std::sync::Arc::new(MemoryKeys::new());
+        let afresh = || {
+            let vault = Vault::new(keys.clone(), dir.join("vault"));
+            Store::with_vault(vault).for_profile(Some(ctx.profile().unwrap().storage()))
+        };
+        afresh().set_secret(THREADS, &secret("old")).unwrap();
+        let lock = RefreshLock::at(dir.join("token-refresh.lock"));
+        for how in Refusal::ALL {
+            keys.refuse(how);
+            let store = afresh();
+            assert!(store.before_signin().unwrap_err().key_not_given(), "{how:?}");
+            let put = || panic!("written");
+            let e = store_and_record(&ctx, &store, &lock, THREADS, false, put, |_| Ok(())).unwrap_err();
+            assert!(e.key_not_given(), "{how:?}: {e}");
+        }
+        keys.reconnect();
+        let store = afresh();
+        assert_eq!(held(&store).as_deref(), Some("old"));
+        for f in std::fs::read_dir(dir.join("vault")).unwrap().flatten() {
+            if f.path().extension().is_some_and(|x| x == "pkv") {
+                std::fs::write(f.path(), b"PKV1 damaged").unwrap();
+            }
+        }
+        let put = || store.set_secret(THREADS, &secret("new"));
+        store_and_record(&ctx, &store, &lock, THREADS, true, put, |_| Ok(())).unwrap();
+        assert_eq!(held(&store).as_deref(), Some("new"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
