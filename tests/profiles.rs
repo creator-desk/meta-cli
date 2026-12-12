@@ -523,7 +523,9 @@ fn rollback_steps() -> [String; 2] {
 }
 
 /// Run one of them as written, with `~/.config/meta` the test's directory;
-/// whether it succeeded.
+/// whether it succeeded. Nothing but PATH and HOME is in its environment, and
+/// PATH has the system's tools only: a `meta` in a block would not be found,
+/// never the installed one with the real Keychain.
 #[cfg(unix)]
 fn run_step(env: &Env, script: &str) -> bool {
     let home = env.dir.join("shell-home");
@@ -532,13 +534,16 @@ fn run_step(env: &Env, script: &str) -> bool {
         std::fs::create_dir_all(home.join(".config")).unwrap();
         std::os::unix::fs::symlink(env.config_path().parent().unwrap(), &link).unwrap();
     }
-    std::process::Command::new("sh")
+    let out = std::process::Command::new("/bin/sh")
         .args(["-c", script])
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
         .env("HOME", &home)
         .output()
-        .unwrap()
-        .status
-        .success()
+        .unwrap();
+    // Shown when the test fails.
+    eprintln!("{}: {}{script}", out.status, String::from_utf8_lossy(&out.stderr));
+    out.status.success()
 }
 
 /// The documented rollback, each block run twice, with an added profile
@@ -588,6 +593,7 @@ fn the_saved_config_restores_every_profile_after_a_rollback() {
         "ig_user_id",
         "ig_username",
         "threads_user_id",
+        "threads_username",
     ] {
         if let Some(v) = account.get(key) {
             cfg["profiles"]["work"][key] = v.clone();
@@ -634,6 +640,117 @@ fn the_saved_config_restores_every_profile_after_a_rollback() {
     // So another rollback goes to what 0.1 left last.
     assert!(run_step(&env, &to_0_1));
     assert_eq!(read(&config), old);
+
+    // There someone signs in to another Page: back again, `home` refuses the
+    // sign-in its settings do not name, and `work` is as it was.
+    sign_in_to_another_page(&env, "facebook-session");
+    assert!(run_step(&env, &back));
+    refuses_the_sign_in(&env, "home");
+    signed_in("work");
+}
+
+/// The Facebook sign-in in `entry` becomes one for another Page.
+fn sign_in_to_another_page(env: &Env, entry: &str) {
+    let vault = meta::store::hermetic_vault(&env.dir.join("config/meta/vault"));
+    let mut s: Value = serde_json::from_str(vault.get(entry).unwrap().unwrap().expose()).unwrap();
+    s["page_id"] = "100000000000077".into();
+    s["page_name"] = "Another Page".into();
+    vault.put(entry, &pk_cli_secrets::Secret::new(s.to_string())).unwrap();
+}
+
+/// `name`'s Facebook sign-in is for another Page than its settings name: the
+/// check says so, and nothing is read or sent with it.
+fn refuses_the_sign_in(env: &Env, name: &str) {
+    let (code, v) = json_as(env, name, &["auth", "status", "--check"]);
+    assert_eq!((code, v["session_valid"].as_bool()), (3, Some(false)), "{v}");
+    for p in v["platforms"].as_array().unwrap() {
+        if p["platform"] == "threads" {
+            assert_eq!(p["valid"], true, "{v}");
+        } else {
+            assert_eq!(p["valid"], false, "{v}");
+            assert_eq!(p["error"]["reason"], "account_mismatch", "{v}");
+        }
+    }
+    let video = env.video("other.mp4", 1080, 1920, 10, true);
+    for args in [
+        &["posts", "list", "-p", "facebook"][..],
+        &[
+            "posts",
+            "create",
+            video.to_str().unwrap(),
+            "-p",
+            "facebook",
+            "--caption",
+            "x",
+            "--force",
+        ],
+        &["accounts", "list", "-p", "instagram"],
+        &["api", "GET", "/me", "--user-token"],
+    ] {
+        let (code, v) = json_as(env, name, args);
+        assert_eq!(
+            (code, v["error"]["reason"].as_str()),
+            (3, Some("account_mismatch")),
+            "{v}"
+        );
+        let said = v["error"].to_string();
+        assert!(
+            said.contains("100000000000077") && said.contains("100000000000001"),
+            "{said}"
+        );
+        assert!(
+            said.contains(&format!("meta --profile {name} auth login --only facebook")),
+            "{said}"
+        );
+    }
+}
+
+/// A sign-in for another account than the settings name is refused until a
+/// new one, on Threads too.
+#[test]
+fn a_sign_in_for_another_account_is_refused_until_a_new_one() {
+    let env = Env::signed_in();
+    sign_in_to_another_page(&env, "work/facebook-session");
+    refuses_the_sign_in(&env, PROFILE);
+    let (code, out, err) = env.login(&["--only", "facebook"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let (code, v) = env.json(&["auth", "status", "--check"]);
+    assert_eq!((code, v["session_valid"].as_bool()), (0, Some(true)), "{v}");
+
+    let path = env.config_path();
+    let mut cfg: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    cfg["profiles"][PROFILE]["threads_user_id"] = "100000000000078".into();
+    std::fs::write(&path, cfg.to_string()).unwrap();
+    let (code, v) = env.json(&["posts", "list", "-p", "threads"]);
+    assert_eq!(
+        (code, v["error"]["reason"].as_str()),
+        (3, Some("account_mismatch")),
+        "{v}"
+    );
+    let (code, v) = env.json(&["posts", "list", "-p", "facebook"]);
+    assert_eq!(code, 0, "{v}");
+}
+
+/// After `auth logout --forget` the adopted profile has no copy, also when
+/// it is set up again: the CHANGELOG says what to run in 0.1 then.
+#[cfg(unix)]
+#[test]
+fn a_forgotten_profile_set_up_again_leaves_no_copy() {
+    let [to_0_1, _] = rollback_steps();
+    let env = Env::signed_in();
+    as_before_profiles(&env);
+    let ok = |args: &[&str]| {
+        env.bare_cmd().args(args).assert().success();
+    };
+    ok(&["profiles", "adopt", "home"]);
+    ok(&["--profile", "home", "config", "set", "page", "Example Studio"]);
+    ok(&["--profile", "home", "auth", "logout", "--forget"]);
+    ok(&["--profile", "home", "auth", "set-app", "--app-id", "100000000000009"]);
+    let config = env.config_path();
+    assert!(!config.with_file_name("config.json.pre-profiles").exists());
+    assert!(!run_step(&env, &to_0_1));
+    let left: Value = serde_json::from_str(&std::fs::read_to_string(&config).unwrap()).unwrap();
+    assert!(left.get("app_id").is_none(), "0.1 finds no account settings: {left}");
 }
 
 /// The same with no `config.json.pre-profiles`: nothing has moved since
@@ -655,6 +772,13 @@ fn the_rollback_steps_work_with_no_copy_to_restore() {
         assert!(!run_step(&env, &to_0_1), "there is no copy, then the second run stops");
         assert_eq!((read(&config), read(&saved)), (adopted.clone(), adopted.clone()));
     }
+    // 0.1 wrote nothing: the file is this version's, and is not kept as 0.1's.
+    assert!(run_step(&env, &back));
+    assert_eq!(read(&config), adopted);
+    assert!(!backup.exists() && !saved.exists());
+
+    // Again, and now 0.1 writes the file.
+    assert!(!run_step(&env, &to_0_1));
     let mut old = adopted.clone();
     old.as_object_mut().unwrap().remove("profiles");
     assert!(

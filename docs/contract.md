@@ -4,7 +4,8 @@ Every command answers `--json` with one document on standard output, its
 `schema` naming it. The social documents are cli-common's `social/v1`
 profile (DESIGN.md §1.8), shared with the TikTok, YouTube and Pixoo CLIs:
 meta builds them with the `pk-cli-social` crate's types and its answered
-rule, and `meta info` declares the profile in `profiles`. Ids are strings.
+rule, and `meta info` declares `social/v1` in `profiles` (contract profiles,
+not the accounts `--profile` names). Ids are strings.
 Times are RFC 3339 in UTC. Fields beyond the profile's are extras a consumer
 may ignore; the tables mark them.
 
@@ -35,7 +36,7 @@ Facebook leaves `shares` out of a post nobody has shared, so meta reports
 |---|---|
 | `more-posts` | the list stopped at `--limit` |
 | `insights-missing` | some posts' views could not be read; their counts are `null` |
-| `platform-failed` | one platform failed while others answered; its error is in the message. Never for `access_blocked`, which is the whole command's error |
+| `platform-failed` | one platform failed while others answered; its error is in the message, `account_mismatch`'s too. Never for `access_blocked`, which is the whole command's error |
 
 ## Comments
 
@@ -163,13 +164,28 @@ answers the question and does not stand in for `--published`.
 piekstra-cli/1. `auth-status/v1` adds `platforms: [{platform, signed_in, id,
 account, valid?, expires_at?, error?}]`; `--check` reads each account once
 to fill `valid`, and stops at one whose error is `access_blocked`, leaving
-`valid` out of the accounts after it.
+`valid` out of the accounts after it. `id` and `account` are what the profile's
+settings name; `--check` also compares them with the account the stored
+sign-in is for, and one that differs is `valid: false`, its error's reason
+`account_mismatch`.
 
 `auth-logout` is `{schema, facebook_deleted, threads_deleted, forgot,
-entries_cleared, key_removed}`. `--forget` removes the named profile's
-entries only, and `entries_cleared` counts them. `key_removed` is whether it
-also removed the vault's key, which happens only once no entry of any profile
-is left in the vault.
+entries_cleared, key_removed}`. `facebook_deleted` and `threads_deleted` are
+whether each sign-in was there and removed. `--forget` removes the named
+profile's entries only, and `entries_cleared` counts those it removed besides
+the two sign-ins: the app secrets and the R2 token. `key_removed` is whether
+it also removed the vault's key, which happens only once no entry at all is
+left in the vault, one that no profile uses included.
+
+`registration/v1` has `profile`, `app_configured` and `threads_app_configured`
+only with `--profile <NAME>`.
+
+## Profile documents
+
+`profile-list/v1` is `{schema, profiles: [{name}]}`, sorted by name.
+`profiles add`, `rename`, `remove` and `adopt` answer `profile-change/v1`:
+`{schema, action, name, from?}`, where `action` is `added`, `renamed` (from
+`from`), `removed`, `adopted` or `unchanged`.
 
 ## Video hosting documents
 
@@ -195,12 +211,16 @@ fields with `token_stored`, whether this run stored a token.
 0 done; 1 the profile, or its app, was changed by another meta command
 meanwhile (run it again), or something else failed on this machine, such as a
 file that cannot be written; 2 bad input; 3 sign-in missing, expired or short of a permission,
+or for another account than the profile's settings name (reason
+`account_mismatch`: meta sent nothing with it),
 or the R2 token missing or refused, or Meta has blocked API access (reason
 `access_blocked`); 4 no such post or comment; 5 Meta or R2
 refused or failed (reason `not_served`: a signed link serves another file;
 `not_public`: the bucket's public address does not serve the video), or
 another meta command kept the config's lock for 10 s or the sign-in lock for
-75 s (nothing written: run it again); 6 a write needs `--force`. An error is `{"error": {"code",
+75 s (run it again: the config is unchanged, and `auth logout`, `hosting
+unset` or `profiles remove`, which may have removed secrets by then, finishes);
+6 a write needs `--force`. An error is `{"error": {"code",
 "message", "reason"?, "remedy"?}}`.
 
 `access_blocked` means no call to any of the three platforms works until the

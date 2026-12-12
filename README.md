@@ -4,8 +4,8 @@
 Threads through Meta's official APIs, lists the posts with their views, likes,
 comments and shares, and answers the comments on them. It is a member of the
 piekstra family of command-line tools: every command answers `--json`, every
-write has `--dry-run` and asks first unless `--force`, and secrets live only in
-the macOS Keychain.
+post or reply has `--dry-run` and asks first unless `--force`, and secrets live
+only in an encrypted vault whose key is in the macOS Keychain.
 
 Unofficial; not affiliated with or endorsed by Meta Platforms, Inc.
 
@@ -299,9 +299,9 @@ TikTok and YouTube CLIs: `post-list/v1`, `post/v1`, `post-create/v1`,
 | 0 | done |
 | 1 | the profile, or its app, was changed by another meta command meanwhile (run it again), or something else failed on this machine, such as a file that cannot be written |
 | 2 | bad input: a flag, an id, a video or caption a platform would refuse |
-| 3 | sign-in missing, expired or lacking a permission; the R2 token missing or refused; API access blocked by Meta |
+| 3 | sign-in missing, expired, lacking a permission or for another account than the profile's settings name; the R2 token missing or refused; API access blocked by Meta |
 | 4 | no such post or comment |
-| 5 | Meta or R2 refused or failed: a rate limit, a video it could not process, an address that does not serve the video; or another meta command kept the config's lock for 10 s or the sign-in lock for 75 s (nothing written: run it again) |
+| 5 | Meta or R2 refused or failed: a rate limit, a video it could not process, an address that does not serve the video; or another meta command kept the config's lock for 10 s or the sign-in lock for 75 s (run it again) |
 | 6 | a write needs `--force` (no terminal to ask on) |
 
 Meta sometimes blocks API access until the account's owner confirms

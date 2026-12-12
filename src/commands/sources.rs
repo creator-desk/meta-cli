@@ -22,6 +22,12 @@ pub const THREADS_RENEW_WITHIN: u64 = 30 * 24 * 3600;
 /// A Threads token is not renewed before it is this old.
 pub const THREADS_MIN_AGE: u64 = 24 * 3600;
 
+/// The stored sign-in is for another account than the profile's settings name
+/// (a config restored after another sign-in, for one: CHANGELOG, Rolling back
+/// to 0.1). Every call with a sign-in checks first, since `auth status` shows
+/// the settings' account and a post goes to the sign-in's.
+pub const ACCOUNT_MISMATCH: Reason = Reason::Provider("account_mismatch");
+
 /// What a signed-in run borrows.
 pub struct Signed {
     pub transport: BlockingTransport,
@@ -83,10 +89,19 @@ impl Signed {
         Ok(())
     }
 
-    /// The stored Facebook sign-in.
+    /// The stored Facebook sign-in, for the Page and the Instagram account
+    /// the profile's settings name.
     pub fn facebook(&self) -> Result<FacebookSession, CliError> {
         self.need(Platform::Facebook)?;
-        self.store.facebook()?.ok_or_else(|| self.not_signed_in())
+        let s = self.store.facebook()?.ok_or_else(|| self.not_signed_in())?;
+        same_account("facebook", "Page", Some(&s.page_id), self.cfg.page_id.as_deref())?;
+        same_account(
+            "facebook",
+            "Instagram account",
+            s.ig_user_id.as_deref(),
+            self.cfg.ig_user_id.as_deref(),
+        )?;
+        Ok(s)
     }
 
     /// The Graph API with the Page's token.
@@ -129,6 +144,12 @@ impl Signed {
     pub fn threads_api(&self) -> Result<(Api<'_, BlockingTransport>, ThreadsSession), CliError> {
         self.need(Platform::Threads)?;
         let mut s = self.store.threads()?.ok_or_else(|| self.not_signed_in())?;
+        same_account(
+            "threads",
+            "Threads profile",
+            Some(&s.user_id),
+            self.cfg.threads_user_id.as_deref(),
+        )?;
         if due(&s, now()) {
             s = self.renew_threads()?;
         }
@@ -181,6 +202,22 @@ impl Signed {
             },
         )
     }
+}
+
+/// Refuse a sign-in for another account than the settings name.
+fn same_account(only: &str, what: &str, signed_in: Option<&str>, named: Option<&str>) -> Result<(), CliError> {
+    if signed_in == named {
+        return Ok(());
+    }
+    Err(CliError::Auth(format!(
+        "the stored sign-in is for {what} {}, and the profile's settings name {}",
+        signed_in.unwrap_or("none"),
+        named.unwrap_or("none")
+    ))
+    .because(ACCOUNT_MISMATCH)
+    .with_remedy(format!(
+        "`{CMD} auth login --only {only}`, to the account this profile is for"
+    )))
 }
 
 /// Why Threads did not renew a token: one it refuses needs a new sign-in,

@@ -47,7 +47,9 @@ the vault entries `<name>/<entry>` (`store::ENTRIES`). The profile that
 adopted the pre-profiles sign-in (`profiles adopt`) reads the bare entry
 names and the old top-level settings; never rename or move them, and never
 touch the vault's keychain item. A message naming an account command uses
-`{CMD}` (`meta --profile <name>`), not `{BIN}`.
+`{CMD}` (`meta --profile <name>`), not `{BIN}`. A call with a stored sign-in
+goes through `Signed::facebook` or `Signed::threads_api`, which refuse one for
+another account than the settings name (`account_mismatch`).
 
 Every config write goes through `Ctx::update_config` (or, for `profiles`, the
 host's `update_in`), which is `ConfigStore::update`: locked, on the file as it

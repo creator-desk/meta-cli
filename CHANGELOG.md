@@ -30,6 +30,10 @@
   one that no profile points to included (`key_removed` in its JSON).
 - Messages that name a command include the profile
   (`meta --profile work auth login`).
+- A stored sign-in for another account than the profile's settings name is not
+  used: the command is exit 3, `reason: account_mismatch`, or names the
+  platform it left out of a list, and `auth status --check` finds it
+  too. 0.1 showed the one and posted to the other.
 
 ### Added
 
@@ -65,17 +69,34 @@ test ! -e ~/.config/meta/config.json.profiles &&
   cp ~/.config/meta/config.json.pre-profiles ~/.config/meta/config.json
 ```
 
-Then install 0.1. Run a second time, this changes nothing: it stops when
-`config.json.profiles` is there.
+Run a second time, this changes nothing: it stops when `config.json.profiles`
+is there. Then install 0.1, and run these two before anything else:
+
+```text
+meta accounts list
+meta auth status --json
+```
+
+0.1 and the adopted profile share one stored sign-in, and the restored file
+may name the account of an earlier one. `accounts list` shows the accounts the
+sign-in is for, which is where a post goes. `auth status` shows the ones the
+file names, also with `--check`: 0.1 does not compare them. If the ids differ,
+one is missing, or they are not the accounts you want, run `meta auth login`
+before you post.
 
 - `config.json.pre-profiles` is what 0.1 last left. meta writes it just
   before the adopted profile's first change moves those settings under its
   name. If there is none, the last `cp` says so, and `config.json` stays as
-  it is. That is right for 0.1: its settings have not moved, or no profile
-  holds its sign-in.
-- What was changed for the adopted profile since then, with `config
+  it is. If the adopted profile has changed nothing yet, 0.1's settings are
+  still in it, and 0.1 works.
+- There is also no copy after `auth logout --forget` or `profiles remove` of
+  the adopted profile, even if you set it up again since, nor when no 0.1 was
+  here before. 0.1 then finds no account settings: run `auth set-app`, `auth
+  login` and `hosting set-r2` in 0.1.
+- What was changed for the adopted profile or this machine since the copy, with `config
   set|unset`, `auth set-app`, `auth login`, `auth logout` or `hosting
-  set-r2|unset`, is not in the restored file. Do it again in 0.1.
+  set-r2|unset`, is not in the restored file. Do it again in 0.1, `auth
+  set-app` before `auth login`.
 - The vault entries are not moved. 0.1 uses the adopted profile's, and does
   not see an added profile's, `<name>/…`. Do not run `auth logout --forget`
   in 0.1: it empties the whole vault, every profile's entries included.
@@ -87,19 +108,31 @@ After upgrading again, before any other `meta` command and instead of
 
 ```sh
 test -e ~/.config/meta/config.json.profiles &&
-  cp ~/.config/meta/config.json ~/.config/meta/config.json.pre-profiles &&
+  { grep -q '"profiles" *:' ~/.config/meta/config.json ||
+    cp ~/.config/meta/config.json ~/.config/meta/config.json.pre-profiles; } &&
   mv ~/.config/meta/config.json.profiles ~/.config/meta/config.json
 ```
 
 Run a second time, this changes nothing: `config.json.profiles` is gone. The
-`cp` keeps what 0.1 left last, for another rollback. The `mv` brings back
-every profile, and which one adopted the older sign-in. Check each with
-`meta --profile <NAME> auth status --check`. What was changed in 0.1 is not
-in that file, so do it again for the adopted profile:
+`cp` keeps what 0.1 left last, for another rollback; it is skipped when 0.1
+wrote nothing and the file is still this version's, with its `profiles`. The
+`mv` brings back every profile, and which one adopted the older sign-in. Then,
+before anything else, for each profile:
 
-- `config set|unset` and `hosting set-r2|unset`, with `--profile <NAME>`;
-- `auth set-app`, `auth login` and `auth logout`: run `auth login` again,
-  after `auth set-app` if the app changed;
+```text
+meta --profile <NAME> auth status --check
+```
+
+If someone signed in to another account in 0.1, the restored file still names
+the one before. The check compares the two, and is exit 3 with `reason:
+account_mismatch` when they differ. No other command uses that sign-in
+either, so nothing is posted to the wrong account. `meta --profile <NAME> auth
+login` then signs in to the right one. What else was changed in
+0.1 is not in the file either, so do it again for the adopted profile:
+
+- `config set|unset`, `auth set-app` (before `auth login`) and `hosting
+  set-r2|unset`, with `--profile <NAME>`;
+- `auth logout`: run `auth login` again if you want the sign-in back;
 - `auth logout --forget`: every profile needs `auth set-app`, `auth login`
   and `hosting set-r2` again.
 
@@ -117,7 +150,7 @@ delete it yourself.
 - cli-common v0.51.0, from v0.46.0.
 - Every config write is one locked read-modify-write, so two commands at once
   both land. A command that waits 10 s for the lock
-  (`~/.config/meta/config.json.lock`) is exit 5, with nothing written. A
+  (`~/.config/meta/config.json.lock`) is exit 5, with the config unchanged. A
   profile removed or renamed while a command runs is not written to: the
   command is exit 1 and stores no sign-in or secret for it. A sign-in, app
   secret or R2 token that cannot be recorded in the config is taken back, so
