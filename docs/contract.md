@@ -229,7 +229,7 @@ or for another account than the profile's settings name (reason
 `account_mismatch`: meta sent nothing with it),
 or `auth key` without the key (reason `key_not_read`: the dialog was denied or
 could not be shown, `--wait` ran out, or `--no-dialog` would have needed one; so
-does `profiles leftovers --no-dialog`),
+does `profiles leftovers` with `--no-dialog`, or when its `--wait` runs out),
 or the R2 token missing or refused, or Meta has blocked API access (reason
 `access_blocked`); 4 no such post or comment, or no such
 leftover to remove; 5 Meta or R2
@@ -246,7 +246,8 @@ a retry from the same process does not help);
 "message", "reason"?, "remedy"?}}`.
 
 While a keychain dialog is open, a command waits for an answer and sets no
-limit, also without a terminal. Only `auth key --wait <SECONDS>` limits it.
+limit, also without a terminal. Only `--wait <SECONDS>`, on `auth key` and
+`profiles leftovers`, limits it.
 
 `access_blocked` means no call to any of the three platforms works until the
 account's owner opens Facebook and Meta's app dashboard and confirms what
