@@ -309,8 +309,8 @@ TikTok and YouTube CLIs: `post-list/v1`, `post/v1`, `post-create/v1`,
 | 1 | the profile, or its app, was changed by another meta command meanwhile (run it again), or something else failed on this machine, such as a file that cannot be written |
 | 2 | bad input: a flag, an id, a video or caption a platform would refuse |
 | 3 | sign-in missing, expired, lacking a permission or for another account than the profile's settings name; the R2 token missing or refused; API access blocked by Meta |
-| 4 | no such post or comment |
-| 5 | Meta or R2 refused or failed: a rate limit, a video it could not process, an address that does not serve the video; or another meta command kept the config's lock for 10 s or the sign-in lock for 75 s (run it again) |
+| 4 | no such post or comment, or no such leftover to remove |
+| 5 | Meta or R2 refused or failed: a rate limit, a video it could not process, an address that does not serve the video; or another meta command kept the config's lock for 10 s or the sign-in lock for 75 s (run it again); or the keychain cannot be reached from this session (`reason: keychain_unreachable`: run it from one that reaches it; no new sign-in is needed) |
 | 6 | a write needs `--force` (no terminal to ask on) |
 
 Meta sometimes blocks API access until the account's owner confirms

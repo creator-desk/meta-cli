@@ -141,8 +141,10 @@ fn set_r2_stores_the_bucket_and_status_reads_only_the_config() {
     std::fs::remove_dir_all(env.vault_key_dir()).unwrap();
     let (code, v) = env.json(&["hosting", "status"]);
     assert_eq!((code, v["configured"].as_bool()), (0, Some(true)), "{v}");
-    let (code, v) = env.json(&["hosting", "status", "--check"]);
+    let (code, v, err) = env.json_err(&["hosting", "status", "--check"]);
     assert_ne!(code, 0, "{v}");
+    let said = v["error"]["message"].as_str().unwrap();
+    assert!(err.contains(&format!("error: {said}")), "{err}");
     assert_eq!(v["valid"], false, "{v}");
     assert!(env.server.requests().is_empty());
 }

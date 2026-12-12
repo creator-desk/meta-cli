@@ -36,7 +36,7 @@ Facebook leaves `shares` out of a post nobody has shared, so meta reports
 |---|---|
 | `more-posts` | the list stopped at `--limit` |
 | `insights-missing` | some posts' views could not be read; their counts are `null` |
-| `platform-failed` | one platform failed while others answered; its error is in the message, `account_mismatch`'s too. Never for `access_blocked` or `key_not_read` (the keychain did not give the vault's key), which are the whole command's error |
+| `platform-failed` | one platform failed while others answered; its error is in the message, `account_mismatch`'s too. Never for `access_blocked` or `key_not_read` and `keychain_unreachable` (the keychain did not give the vault's key, or cannot be reached), which are the whole command's error |
 
 ## Comments
 
@@ -168,7 +168,8 @@ to fill `valid`, and stops at one whose error is `access_blocked`, leaving
 settings name; `--check` also compares them with the account the stored
 sign-in is for, and one that differs is `valid: false`, its error's reason
 `account_mismatch`. When the keychain does not give the key, `--check` fails
-with `reason: key_not_read` and prints no status document.
+with `reason: key_not_read`, or `keychain_unreachable` when it cannot be
+reached, and prints no status document.
 
 `auth-logout` is `{schema, facebook_deleted, threads_deleted, forgot,
 entries_cleared, key_removed}`. `facebook_deleted` and `threads_deleted` are
@@ -206,7 +207,7 @@ signed links, so that no post depends on the bucket being public, and
 `public` when it gets `public_url`, which is present only then. `configured` is whether the bucket is set and
 its token stored; neither reads the Keychain. `--check` adds `valid` and,
 when it fails, `error` (when the keychain does not give the key, the command
-fails with `reason: key_not_read` and prints no status document); `lifecycle` (`expires`, `none` or `unreadable`) and,
+fails with `reason: key_not_read` or `keychain_unreachable` and prints no status document); `lifecycle` (`expires`, `none` or `unreadable`) and,
 when `expires`, `lifecycle_days`, the fewest days after which an enabled rule
 that covers every object under `threads/` deletes them; `warnings: [{code, message}]` with
 `no-lifecycle-rule` or `lifecycle-unreadable`, which leave `valid` true and
@@ -233,7 +234,10 @@ refused or failed (reason `not_served`: a signed link serves another file;
 `not_public`: the bucket's public address does not serve the video), or
 another meta command kept the config's lock for 10 s or the sign-in lock for
 75 s (run it again: the config is unchanged, and `auth logout`, `hosting
-unset` or `profiles remove`, which may have removed secrets by then, finishes);
+unset` or `profiles remove`, which may have removed secrets by then, finishes),
+or the keychain cannot be reached (reason `keychain_unreachable`, as from a
+launchd job or over SSH: run it from a session that reaches the keychain; no
+new sign-in is needed, and a retry from the same session does not help);
 6 a write needs `--force`. An error is `{"error": {"code",
 "message", "reason"?, "remedy"?}}`.
 

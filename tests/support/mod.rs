@@ -1260,6 +1260,16 @@ impl Env {
         p
     }
 
+    /// As [`Self::json`], with standard error.
+    pub fn json_err(&self, args: &[&str]) -> (i32, Value, String) {
+        let out = self.cmd().args(args).arg("--json").output().unwrap();
+        (
+            out.status.code().unwrap_or(-1),
+            serde_json::from_slice(&out.stdout).unwrap(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    }
+
     pub fn json(&self, args: &[&str]) -> (i32, Value) {
         let out = self.cmd().args(args).arg("--json").output().unwrap();
         let v = serde_json::from_slice(&out.stdout).unwrap_or_else(|_| {

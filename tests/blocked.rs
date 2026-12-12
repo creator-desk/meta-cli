@@ -107,8 +107,10 @@ fn a_block_part_way_ends_the_command_there() {
 fn status_says_which_accounts_it_did_not_check() {
     let env = Env::signed_in();
     block(&env, "/");
-    let (code, v) = env.json(&["auth", "status", "--check"]);
+    let (code, v, err) = env.json_err(&["auth", "status", "--check"]);
     assert_eq!(code, 3, "{v}");
+    let said = v["error"]["message"].as_str().unwrap();
+    assert!(err.lines().any(|l| l == format!("error: {said}")), "{err}");
     assert_eq!(v["session_valid"], false);
     assert_eq!(v["platforms"][0]["valid"], false);
     for p in &v["platforms"].as_array().unwrap()[1..] {

@@ -30,9 +30,10 @@
   one that no profile points to included (`key_removed` in its JSON).
 - `error.reason` of a keychain dialog that was denied or not answered is
   `key_not_read`. `credential_unreadable` means a damaged entry alone.
-  `auth status --check`, `hosting status --check`, `posts list` and `accounts
-  list` then fail with it. They called each sign-in not valid, or listed each
-  platform as failed, exit 0.
+  `auth status --check`, `hosting status --check`, `posts list`, `accounts
+  list` and `comments unanswered` then fail with it, or with
+  `keychain_unreachable` (exit 5). They called each sign-in not valid, or
+  listed each platform as failed, exit 0.
 - Messages that name a command include the profile
   (`meta --profile work auth login`).
 - A stored sign-in for another account than the profile's settings name is not
