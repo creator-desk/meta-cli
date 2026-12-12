@@ -176,7 +176,7 @@ fn profiles_add_list_rename_and_remove() {
     assert_eq!((code, s["authenticated"].as_bool()), (0, Some(false)), "{s}");
     assert_eq!(s["app_configured"], false);
 
-    // A rename moves the sign-in and the settings with the name.
+    // A rename takes the sign-in and the settings with it.
     env.bare_cmd()
         .args(["profiles", "rename", "work", "job"])
         .assert()
@@ -217,13 +217,45 @@ fn profiles_add_list_rename_and_remove() {
     assert_eq!(s["authenticated"], false, "removed with its sign-in: {s}");
 }
 
+/// The vault entry `entry` of profile `name`.
+fn entry_of(env: &Env, name: &str, entry: &str) -> String {
+    let cfg: Value = serde_json::from_str(&std::fs::read_to_string(env.config_path()).unwrap()).unwrap();
+    let storage = &cfg["profiles"][name]["storage_name"];
+    format!("{}/{entry}", storage.as_str().unwrap())
+}
+
+/// A keychain that does not give the key says nothing of any sign-in: the
+/// commands that go platform by platform fail with it, and call none lapsed or
+/// failed.
+#[test]
+fn without_the_key_no_platform_is_called_lapsed() {
+    let env = Env::signed_in();
+    // A key file that does not read stands in for a denied dialog.
+    let key = env.vault_key_dir().join("vault-key");
+    std::fs::remove_file(&key).unwrap();
+    std::fs::create_dir(&key).unwrap();
+    for args in [
+        &["auth", "status", "--check"][..],
+        &["posts", "list"],
+        &["accounts", "list"],
+    ] {
+        let (code, v) = env.json(args);
+        assert_eq!(
+            (code, v["error"]["reason"].as_str()),
+            (1, Some("key_not_read")),
+            "{args:?}: {v}"
+        );
+        assert!(v.get("platforms").is_none() && v.get("items").is_none(), "{v}");
+    }
+}
+
 /// The state a meta from before profiles left: its entries under their
 /// bare names, the account's settings at the top of the config, and no
 /// profiles. Made from a profile's sign-in, moved back.
 fn as_before_profiles(env: &Env) {
     let vault = meta::store::hermetic_vault(&env.dir.join("config/meta/vault"));
     for entry in meta::store::ENTRIES {
-        let name = format!("{PROFILE}/{entry}");
+        let name = entry_of(env, PROFILE, entry);
         if let Some(v) = vault.get(&name).unwrap() {
             vault.put(entry, &v).unwrap();
             vault.delete(&name).unwrap();
@@ -231,7 +263,8 @@ fn as_before_profiles(env: &Env) {
     }
     let path = env.config_path();
     let mut cfg: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-    let own = cfg["profiles"][PROFILE].as_object().unwrap().clone();
+    let mut own = cfg["profiles"][PROFILE].as_object().unwrap().clone();
+    own.remove("storage_name").unwrap();
     let top = cfg.as_object_mut().unwrap();
     top.remove("profiles");
     top.extend(own);
@@ -581,7 +614,7 @@ fn the_saved_config_restores_every_profile_after_a_rollback() {
     let vault = meta::store::hermetic_vault(&env.dir.join("config/meta/vault"));
     for entry in meta::store::ENTRIES {
         if let Some(v) = vault.get(entry).unwrap() {
-            vault.put(&format!("work/{entry}"), &v).unwrap();
+            vault.put(&entry_of(&env, "work", entry), &v).unwrap();
         }
     }
     let mut cfg = read(&config);
@@ -710,7 +743,7 @@ fn refuses_the_sign_in(env: &Env, name: &str) {
 #[test]
 fn a_sign_in_for_another_account_is_refused_until_a_new_one() {
     let env = Env::signed_in();
-    sign_in_to_another_page(&env, "work/facebook-session");
+    sign_in_to_another_page(&env, &entry_of(&env, PROFILE, "facebook-session"));
     refuses_the_sign_in(&env, PROFILE);
     let (code, out, err) = env.login(&["--only", "facebook"]);
     assert_eq!(code, 0, "{out}{err}");

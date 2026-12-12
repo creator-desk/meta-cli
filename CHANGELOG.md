@@ -28,6 +28,11 @@
 - `auth logout --forget` removes the profile's sign-ins, app secrets and R2
   token, and the vault's key only once no entry at all is left in the vault,
   one that no profile points to included (`key_removed` in its JSON).
+- `error.reason` of a keychain dialog that was denied or not answered is
+  `key_not_read`. `credential_unreadable` means a damaged entry alone.
+  `auth status --check`, `hosting status --check`, `posts list` and `accounts
+  list` then fail with it. They called each sign-in not valid, or listed each
+  platform as failed, exit 0.
 - Messages that name a command include the profile
   (`meta --profile work auth login`).
 - A stored sign-in for another account than the profile's settings name is not
@@ -37,10 +42,17 @@
 
 ### Added
 
-- `meta profiles list|add|rename|remove|adopt` (cli-common v0.51.0).
+- `meta profiles list|add|rename|remove|adopt|leftovers` (cli-common v0.56.0).
   A profile's settings are `profiles.<name>` in the config; its secrets are
-  vault entries `<name>/…` under the vault's one Keychain item, so a new
-  profile adds no Keychain item.
+  vault entries `<storage name>/…` under the vault's one Keychain item, so a new
+  profile adds no Keychain item. The storage name is drawn when the profile is
+  added and never changes: a rename is one config write, also while a command
+  runs, and a new profile never finds what an earlier one of its name left.
+  `profiles leftovers` lists that, and `--remove <STORAGE_NAME>` deletes it.
+- `auth login`, `auth set-app --stdin` and `hosting set-r2 --stdin` check that
+  the result can be stored before they open the browser or read the secret.
+- A development build of 0.2 from before this one keeps its profiles where they
+  are, and refuses the config once this one added or renamed a profile.
 
 ### Upgrading from 0.1
 
@@ -98,7 +110,7 @@ before you post.
   set-r2|unset`, is not in the restored file. Do it again in 0.1, `auth
   set-app` before `auth login`.
 - The vault entries are not moved. 0.1 uses the adopted profile's, and does
-  not see an added profile's, `<name>/…`. Do not run `auth logout --forget`
+  not see an added profile's, `<storage name>/…`. Do not run `auth logout --forget`
   in 0.1: it empties the whole vault, every profile's entries included.
 
 #### Getting the profiles back

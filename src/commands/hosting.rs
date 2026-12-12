@@ -75,12 +75,17 @@ fn set_r2(ctx: &Ctx, a: &SetR2Args) -> Result<(), CliError> {
     // Checked before the secret is read or stored, and again on the settings
     // as they are when they are written.
     merged(a, ctx.config()?.r2.as_ref())?;
+    let store = ctx.store()?;
     // clap keeps the two together; a half is refused here too, never dropped.
     let creds = match (&a.access_key_id, a.stdin) {
-        (Some(id), true) => Some(R2Credentials {
-            access_key_id: check_access_key_id(id)?,
-            secret_access_key: read_secret()?.expose().to_string(),
-        }),
+        (Some(id), true) => {
+            let access_key_id = check_access_key_id(id)?;
+            store.before_signin()?;
+            Some(R2Credentials {
+                access_key_id,
+                secret_access_key: read_secret()?.expose().to_string(),
+            })
+        }
         (None, false) => None,
         _ => {
             return Err(CliError::Usage(
@@ -88,7 +93,6 @@ fn set_r2(ctx: &Ctx, a: &SetR2Args) -> Result<(), CliError> {
             ))
         }
     };
-    let store = ctx.store()?;
     let record = |cfg: &mut config::Config| {
         cfg.r2 = Some(merged(a, cfg.r2.as_ref())?);
         Ok(cfg.clone())
@@ -193,6 +197,8 @@ fn status(ctx: &Ctx, a: &HostingStatusArgs) -> Result<(), CliError> {
                     v[k] = x;
                 }
             }
+            // Not checked: the token may be fine.
+            Err(e) if e.key_not_given() => return Err(e),
             Err(e) => {
                 v["valid"] = false.into();
                 v["error"] = e.to_json()["error"].clone();

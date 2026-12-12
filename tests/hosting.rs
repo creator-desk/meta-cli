@@ -124,6 +124,18 @@ fn set_r2_stores_the_bucket_and_status_reads_only_the_config() {
     );
     assert!(!v.to_string().contains(R2_SECRET));
 
+    // A key that is not given says nothing of the token. A key file that does
+    // not read stands in for a denied dialog.
+    let key = env.vault_key_dir().join("vault-key");
+    let held = std::fs::read(&key).unwrap();
+    std::fs::remove_file(&key).unwrap();
+    std::fs::create_dir(&key).unwrap();
+    let (code, v) = env.json(&["hosting", "status", "--check"]);
+    assert_eq!((code, v["error"]["reason"].as_str()), (1, Some("key_not_read")), "{v}");
+    assert!(v.get("valid").is_none(), "{v}");
+    std::fs::remove_dir(&key).unwrap();
+    std::fs::write(&key, held).unwrap();
+
     // Without the vault's key (as without its Keychain item), status still
     // answers from the config; --check reads the token and cannot.
     std::fs::remove_dir_all(env.vault_key_dir()).unwrap();

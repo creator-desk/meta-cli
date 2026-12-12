@@ -16,8 +16,9 @@
 //!
 //! A run with nothing stored reads no keychain item at all.
 //!
-//! Each profile keeps its entries under its own name, `<profile>/<entry>`
-//! ([`Store::for_profile`]); the vault and its one key serve every profile,
+//! Each profile keeps its entries under its storage name, `<storage
+//! name>/<entry>` ([`Store::for_profile`]), which is drawn when the profile is
+//! added and stays through a rename; the vault and its one key serve every profile,
 //! so adding one asks the keychain for nothing new. The sign-in kept before
 //! meta had profiles is the entries under their bare names ([`ENTRIES`]);
 //! the profile that adopted it (`meta profiles adopt <NAME>`) reads them
@@ -31,8 +32,9 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use pk_cli_auth::vault::{self, KeyStore, Vault};
-use pk_cli_core::{CliError, Reason};
+use pk_cli_auth::vault::{self, Held, KeyStore, Vault};
+use pk_cli_config::profile::StoredProfile;
+use pk_cli_core::{CliError, Reason, StorageName};
 use pk_cli_secrets::Secret;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -50,7 +52,7 @@ pub const FACEBOOK: &str = "facebook-session";
 pub const THREADS: &str = "threads-session";
 pub const R2: &str = "r2-credentials";
 
-/// Every entry one account keeps, each under `<profile>/` (or, for the
+/// Every entry one account keeps, each under `<storage name>/` (or, for the
 /// adopted pre-profiles sign-in, its bare name). The order is the one
 /// `profiles adopt` looks in.
 pub const ENTRIES: [&str; 5] = [FACEBOOK, THREADS, APP_SECRET, THREADS_APP_SECRET, R2];
@@ -139,17 +141,19 @@ impl std::fmt::Debug for R2Credentials {
 #[derive(Clone)]
 pub struct Store {
     vault: Arc<Vault>,
-    /// `<profile>/` before each entry's name; `None` for the bare names the
+    /// `<storage name>/` before each entry's name; `None` for the bare names the
     /// adopted pre-profiles sign-in keeps.
     prefix: Option<String>,
 }
 
 impl Store {
     /// The store every command uses: the vault of `piekstra.meta`, or with
-    /// [`KEYCHAIN_SERVICE_ENV`] a test's, with each entry under `prefix/`
-    /// (`None`: the bare names of the adopted pre-profiles sign-in).
-    pub fn open(prefix: Option<&str>) -> Result<Store, CliError> {
-        Ok(Store::with_vault(open_vault()?).for_profile(prefix))
+    /// [`KEYCHAIN_SERVICE_ENV`] a test's, with `profile`'s entries: under its
+    /// storage name, or the bare ones where it adopted the pre-profiles
+    /// sign-in.
+    pub fn open(profile: &StoredProfile) -> Result<Store, CliError> {
+        let own = profile.legacy_credential().is_none();
+        Ok(Store::with_vault(open_vault()?).for_profile(own.then(|| profile.storage())))
     }
 
     /// A store over `vault` with bare names: the unit tests' in-memory one.
@@ -160,9 +164,9 @@ impl Store {
         }
     }
 
-    /// This store with its entries under `prefix/` (`None`: bare names).
-    pub fn for_profile(mut self, prefix: Option<&str>) -> Store {
-        self.prefix = prefix.map(|p| format!("{p}/"));
+    /// This store with its entries under `storage/` (`None`: bare names).
+    pub fn for_profile(mut self, storage: Option<&StorageName>) -> Store {
+        self.prefix = storage.map(|s| s.entry(""));
         self
     }
 
@@ -180,6 +184,19 @@ impl Store {
 
     pub fn secret(&self, name: &str) -> Result<Option<Secret>, CliError> {
         self.vault.get(&self.entry(name)).map_err(remedied)
+    }
+
+    /// An entry as a command that replaces it sees it: one that is lost is no
+    /// error, and a key that was not given is.
+    pub fn held(&self, name: &str) -> Result<Held<Secret>, CliError> {
+        let whole = |s: &Secret| Ok(Some(Secret::new(s.expose())));
+        self.vault.held(&self.entry(name), whole).map_err(remedied)
+    }
+
+    /// Whether a sign-in or a secret could be stored, asked before one starts
+    /// or is read: it reads the vault's key where there is one.
+    pub fn before_signin(&self) -> Result<(), CliError> {
+        self.vault.before_signin().map_err(remedied)
     }
 
     pub fn set_secret(&self, name: &str, secret: &Secret) -> Result<(), CliError> {
@@ -289,7 +306,7 @@ pub fn hermetic_vault(dir: &std::path::Path) -> Vault {
 }
 
 /// The vault's errors with meta's own commands as their remedies.
-fn remedied(e: CliError) -> CliError {
+pub fn remedied(e: CliError) -> CliError {
     match e.remedy() {
         Some(vault::REMEDY_DELETE_ENTRY) => e
             .with_remedy(format!("`{CMD} auth logout`, then sign in again"))

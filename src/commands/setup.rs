@@ -33,8 +33,8 @@ pub fn registration(ctx: &Ctx) -> Result<(), CliError> {
             "steps": steps,
     });
     // The apps are a profile's: with --profile, whether that one's are set.
-    if let Some(name) = &ctx.profile {
-        v["profile"] = name.as_str().into();
+    if let Some(profile) = &ctx.profile {
+        v["profile"] = profile.name().as_str().into();
         v["app_configured"] = cfg.app_id.is_some().into();
         v["threads_app_configured"] = cfg.threads_app_id.is_some().into();
     }
@@ -59,7 +59,8 @@ pub fn accounts(ctx: &Ctx) -> Result<(), CliError> {
     for p in &platforms {
         match account(&signed, *p) {
             Ok(v) => items.push(v),
-            Err(e) if platforms.len() == 1 || graph::is_blocked(&e) => return Err(e),
+            // The keychain's failure is the answer too: no platform reads without it.
+            Err(e) if platforms.len() == 1 || graph::is_blocked(&e) || e.key_not_given() => return Err(e),
             Err(e) => warnings.push(("platform-failed".into(), format!("{}: {}", p.title(), e.message()))),
         }
     }

@@ -35,8 +35,9 @@ exits 2 and lists the profiles there are.
 ```sh
 meta profiles list                  # the names; needs no --profile
 meta profiles add work              # then set the apps and sign in as below
-meta profiles rename work studio    # moves its sign-ins and settings
+meta profiles rename work studio    # it keeps its sign-ins and settings
 meta profiles remove studio         # with its sign-ins; asks first (--force)
+meta profiles leftovers             # what no profile has; --remove <STORAGE_NAME>
 meta --profile work posts list
 ```
 
@@ -48,9 +49,11 @@ and `config unset` for this machine's keys (`graph_version`, `redirect_page`,
 `port`). The Page or account a command reads within a profile stays a flag:
 `--platform`, and `page` in the profile's settings.
 
-A profile's secrets are vault entries under its name (`<profile>/…`), all
-under the vault's one Keychain item, so adding a profile asks the Keychain
-for nothing new.
+A profile's secrets are vault entries under its storage name (`storage_name`
+in the config), all under the vault's one Keychain item, so adding a profile
+asks the Keychain for nothing new. The storage name is drawn when the profile is
+added and stays through a rename, so a new profile never finds what an earlier
+one of its name left.
 
 ### Upgrading from meta 0.1
 

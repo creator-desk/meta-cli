@@ -101,11 +101,13 @@ fn login(ctx: &Ctx, a: &LoginArgs) -> Result<(), CliError> {
     }
     let lock = ctx.lock()?;
     lock.before_signin()?;
+    let store = ctx.store()?;
+    store.before_signin()?;
     let run = Run {
         ctx,
         args: a,
         transport: BlockingTransport::new()?,
-        store: ctx.store()?,
+        store,
         lock,
         hosts: ctx.hosts(&cfg),
         cfg,
@@ -562,6 +564,8 @@ fn status(ctx: &Ctx, a: &StatusArgs) -> Result<(), CliError> {
                         earliest = Some(earliest.map_or(at, |e| e.min(at)));
                     }
                 }
+                // Not checked, and a new sign-in would need the same key.
+                Err(e) if e.key_not_given() => return Err(e),
                 Err(e) => {
                     valid = false;
                     p["valid"] = false.into();
@@ -659,11 +663,13 @@ fn logout(ctx: &Ctx, a: &LogoutArgs) -> Result<(), CliError> {
     let lock = ctx.lock()?;
     let fb = a.only.is_none_or(|s| s == Service::Facebook);
     let th = a.only.is_none_or(|s| s == Service::Threads);
-    let facebook_deleted = fb && lock.forget(|| store.delete(store::FACEBOOK))?;
-    let threads_deleted = th && lock.forget(|| store.delete(store::THREADS))?;
-    let cleared = if a.forget { lock.forget(|| store.forget())? } else { 0 };
+    let Gone {
+        facebook: facebook_deleted,
+        threads: threads_deleted,
+        cleared,
+    } = delete_entries(&lock, &store, fb, th, a.forget)?;
     forget_accounts(ctx, &store, fb, th)?;
-    if a.forget && ctx.adopted {
+    if a.forget && ctx.adopted() {
         // The copy for a rollback names the same accounts.
         config::remove_pre_profiles(&ctx.store_cfg)?;
     }
@@ -703,6 +709,36 @@ fn logout(ctx: &Ctx, a: &LogoutArgs) -> Result<(), CliError> {
     Ok(())
 }
 
+/// What a logout deleted.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+struct Gone {
+    facebook: bool,
+    threads: bool,
+    /// With `--forget`, the other entries.
+    cleared: usize,
+}
+
+/// Delete the sign-ins asked for and, with `forget`, every other entry, under
+/// the lock a renewal and a sign-in store with. It reads no key, so a lost one
+/// is no obstacle. While another process has the lock it deletes at once, and
+/// again when the lock frees: what either run found counts.
+fn delete_entries(lock: &RefreshLock, store: &Store, fb: bool, th: bool, forget: bool) -> Result<Gone, CliError> {
+    let gone = std::cell::Cell::new(Gone::default());
+    lock.forget(|| {
+        let mut now = gone.get();
+        now.facebook |= fb && store.delete(store::FACEBOOK)?;
+        gone.set(now);
+        now.threads |= th && store.delete(store::THREADS)?;
+        gone.set(now);
+        if forget {
+            now.cleared += store.forget()?;
+            gone.set(now);
+        }
+        Ok(())
+    })?;
+    Ok(gone.get())
+}
+
 /// Forget the accounts of the sign-ins a logout removed, each only while its
 /// sign-in is still gone: one stored again since (another `auth login`)
 /// keeps the accounts it recorded. Looking reads no key.
@@ -730,9 +766,8 @@ fn clear_if_last(ctx: &Ctx, store: &Store) -> Result<bool, CliError> {
     let removed = store.vault().clear_if_empty()?;
     if !removed && !super::profiles::anything_kept(&ctx.config_file()?, store.vault())? {
         ctx.note(format!(
-            "note: the vault keeps its key, as files that no profile uses are still in {}; with nothing there \
-             you need, remove them and run this again",
-            store.vault().dir().display()
+            "note: the vault keeps its key, as entries that no profile uses are still there; `{BIN} profiles \
+             leftovers` lists them, and --remove deletes one"
         ));
     }
     Ok(removed)
@@ -746,7 +781,13 @@ fn set_app(ctx: &Ctx, a: &SetAppArgs) -> Result<(), CliError> {
     if let Some(id) = &a.app_id {
         config::check_app_id(id.trim())?;
     }
-    let secret = if a.stdin { Some(read_secret()?) } else { None };
+    let store = ctx.store()?;
+    let secret = if a.stdin {
+        store.before_signin()?;
+        Some(read_secret()?)
+    } else {
+        None
+    };
     let record = |cfg: &mut Config| {
         if let Some(id) = &a.app_id {
             cfg.set(if a.threads { "threads_app_id" } else { "app_id" }, id)?;
@@ -760,7 +801,6 @@ fn set_app(ctx: &Ctx, a: &SetAppArgs) -> Result<(), CliError> {
             } else {
                 store::APP_SECRET
             };
-            let store = ctx.store()?;
             let put = || store.set_secret(name, sec);
             store_and_record(ctx, &store, &ctx.lock()?, name, false, put, record)?
         }
@@ -814,7 +854,6 @@ mod tests {
     use super::*;
     use crate::commands::test_ctx;
     use pk_cli_auth::vault::{MemoryKeys, Vault};
-    use pk_cli_config::profile::ProfileName;
 
     /// A config with profiles `work` and `home` in a directory of the
     /// test's own, a run as `work`, and its store.
@@ -823,13 +862,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let ctx = test_ctx(&dir, "work");
-        ctx.store_cfg
-            .update(|c: &mut Config| {
-                c.profiles.add(ProfileName::parse("work")?);
-                Ok(c.profiles.add(ProfileName::parse("home")?))
-            })
-            .unwrap();
-        let store = Store::with_vault(Vault::new(MemoryKeys::new(), dir.join("vault"))).for_profile(Some("work"));
+        let vault = Vault::new(MemoryKeys::new(), dir.join("vault"));
+        let store = Store::with_vault(vault).for_profile(Some(ctx.profile().unwrap().storage()));
         (dir, ctx, store)
     }
 
@@ -855,13 +889,43 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A logout reads no key, so a lost one or a keychain that does not answer
+    /// is no obstacle, and one kept to a platform leaves the other's sign-in.
+    #[test]
+    fn a_logout_deletes_what_it_names_and_reads_no_key() {
+        use pk_cli_auth::vault::Refusal;
+        let (dir, ctx, store) = two_profiles("delete");
+        for e in [store::FACEBOOK, store::THREADS, store::APP_SECRET, store::R2] {
+            store.set_secret(e, &Secret::new("synthetic")).unwrap();
+        }
+        let keys = std::sync::Arc::new(MemoryKeys::new());
+        keys.refuse(Refusal::Unanswered);
+        let vault = Vault::new(keys.clone(), dir.join("vault"));
+        let store = Store::with_vault(vault).for_profile(Some(ctx.profile().unwrap().storage()));
+        let lock = RefreshLock::at(dir.join("token-refresh.lock"));
+        let gone = |facebook, threads, cleared| Gone {
+            facebook,
+            threads,
+            cleared,
+        };
+        let out = |fb, th, forget| delete_entries(&lock, &store, fb, th, forget).unwrap();
+        assert_eq!(out(false, true, false), gone(false, true, 0));
+        assert!(store.has(store::FACEBOOK).unwrap());
+        assert_eq!(out(true, true, true), gone(true, false, 2));
+        assert_eq!(out(true, true, true), gone(false, false, 0));
+        assert_eq!(keys.reads(), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// The key goes only with the last entry: another profile's keeps it, and
     /// so does one nobody points to.
     #[test]
     fn a_logout_clears_the_vault_only_when_nothing_is_left() {
         let (dir, ctx, store) = two_profiles("clear");
-        for other in ["home", "job"] {
-            // `job` is no profile: a rename moved its entry and did not commit.
+        let home = test_ctx(&dir, "home").profile().unwrap().storage().clone();
+        // `job` is no profile of this config.
+        let job = pk_cli_core::StorageName::parse("job").unwrap();
+        for other in [&home, &job] {
             let other = store.clone().for_profile(Some(other));
             other.set_secret(store::THREADS, &Secret::new("synthetic")).unwrap();
             assert!(!clear_if_last(&ctx, &store).unwrap());
@@ -877,7 +941,8 @@ mod tests {
     #[test]
     fn a_sign_in_stored_during_a_clear_still_reads() {
         let (dir, ctx, store) = two_profiles("race");
-        let home = store.clone().for_profile(Some("home"));
+        let home = test_ctx(&dir, "home");
+        let home = store.clone().for_profile(Some(home.profile().unwrap().storage()));
         for _ in 0..20 {
             std::thread::scope(|s| {
                 s.spawn(|| home.set_secret(store::THREADS, &Secret::new("synthetic")).unwrap());
