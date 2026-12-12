@@ -57,9 +57,20 @@ one of its name left. `profiles leftovers` lists what is kept under a storage
 name no profile has, and `--remove <STORAGE_NAME>` deletes it (exit 4 when
 there is none).
 
-A keychain dialog that is denied or not answered fails the whole command with
-`reason: key_not_read`, also `auth status --check` and `hosting status
---check`: nothing is lost, and no new sign-in is needed.
+When the keychain does not give the vault's key, the whole command fails,
+`auth status --check` and `hosting status --check` included. Nothing is lost,
+and no new sign-in is needed:
+
+| `reason` | Exit | When | What to do |
+|---|---|---|---|
+| `key_not_read` | 1 (3 from `auth key` and `profiles leftovers --no-dialog`) | the dialog was denied, or macOS could not show one: a locked keychain, or a session without the screen, such as SSH | run the command at the screen with the keychain unlocked, and choose Always Allow |
+| `keychain_unreachable` | 5 | the process is left over from a login session that ended, or its `HOME` is not the user's | run the command from a terminal opened in the current login session. Trying again from the same process does not help |
+
+While the dialog is open, a command waits for an answer, also in a scheduled
+run that nobody sees: meta sets no limit. To find out before such a run, use
+`meta --profile <NAME> auth key --no-dialog`, which raises no dialog, or
+`--wait <SECONDS>`, which limits the wait. Both are exit 3 when the key was not
+given.
 
 ### Upgrading from meta 0.1
 
@@ -310,7 +321,7 @@ TikTok and YouTube CLIs: `post-list/v1`, `post/v1`, `post-create/v1`,
 | 2 | bad input: a flag, an id, a video or caption a platform would refuse |
 | 3 | sign-in missing, expired, lacking a permission or for another account than the profile's settings name; the R2 token missing or refused; API access blocked by Meta |
 | 4 | no such post or comment, or no such leftover to remove |
-| 5 | Meta or R2 refused or failed: a rate limit, a video it could not process, an address that does not serve the video; or another meta command kept the config's lock for 10 s or the sign-in lock for 75 s (run it again); or the keychain cannot be reached from this session (`reason: keychain_unreachable`: run it from one that reaches it; no new sign-in is needed) |
+| 5 | Meta or R2 refused or failed: a rate limit, a video it could not process, an address that does not serve the video; or another meta command kept the config's lock for 10 s or the sign-in lock for 75 s (run it again); or this process cannot reach the keychain (`reason: keychain_unreachable`, above) |
 | 6 | a write needs `--force` (no terminal to ask on) |
 
 Meta sometimes blocks API access until the account's owner confirms
