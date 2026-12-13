@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- The tests' key store, a file, and their test hosts and poll times
+  (`META_KEYCHAIN_SERVICE`, `META_TEST_ROOT`, `META_TEST_POLL_MS`) are in a build
+  with the cargo feature `test-keys` alone. A release build has none of them, so
+  no variable can move its vault or its hosts. `make smoke` checks a plain build
+  for them.
+
 ## 0.2.0
 
 ### Changed: `--profile <NAME>` is required
