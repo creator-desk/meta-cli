@@ -55,10 +55,12 @@ dev:
 # a closed local port.
 HERMETIC := META_KEYCHAIN_SERVICE=piekstra.meta.hermetic-tests \
 	HOME=$(CURDIR)/target/smoke-config/home XDG_CONFIG_HOME=$(CURDIR)/target/smoke-config META_TEST_ROOT=http://127.0.0.1:9
+smoke: SIGN_TARGET = target/debug/$(BIN)
 smoke: build
 	@for v in META_KEYCHAIN_SERVICE META_TEST_ROOT META_TEST_POLL_MS; do \
 		! grep -aq $$v target/debug/$(BIN) || { echo "smoke: a plain build holds $$v"; exit 1; }; done
 	$(CARGO) build --features test-keys
+	@$(SIGN)
 	@./target/debug/$(BIN) --version >/dev/null
 	@./target/debug/$(BIN) info >/dev/null
 	@./target/debug/$(BIN) completions bash >/dev/null
