@@ -459,6 +459,7 @@ fn size(served: Option<u64>) -> String {
 
 /// A test's pause between tries is a millisecond; otherwise 2 s, then 4 s.
 fn pause(attempt: u32) -> Duration {
+    #[cfg(feature = "test-keys")]
     if crate::store::hermetic() && std::env::var_os(crate::commands::posts::TEST_POLL_ENV).is_some() {
         return Duration::from_millis(1);
     }

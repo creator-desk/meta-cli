@@ -31,7 +31,7 @@ use crate::dto::{one_line, Post, PostCreate};
 use crate::graph::{self, Api, Which, REFUSED};
 use crate::mp4::{self, VideoInfo};
 use crate::platform::Platform;
-use crate::{facebook, instagram, now, r2, sigv4, store, threads, time, upload, CMD};
+use crate::{facebook, instagram, now, r2, sigv4, threads, time, upload, CMD};
 
 /// Between two reads of a container's or a video's processing state.
 const POLL: Duration = Duration::from_secs(10);
@@ -1126,7 +1126,8 @@ pub fn id_of(v: &Value, key: &str, what: &str) -> Result<String, CliError> {
 }
 
 fn poll_interval() -> Duration {
-    if store::hermetic() {
+    #[cfg(feature = "test-keys")]
+    if crate::store::hermetic() {
         if let Some(ms) = std::env::var(TEST_POLL_ENV).ok().and_then(|v| v.parse::<u64>().ok()) {
             return Duration::from_millis(ms);
         }

@@ -41,6 +41,40 @@ sha2 = "0.11"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 
+[features]
+# The tests' and the smoke run's key store, a file, their test hosts and poll
+# times (META_KEYCHAIN_SERVICE, META_TEST_ROOT, META_TEST_POLL_MS). Off in every
+# build that ships.
+test-keys = []
+
+[[test]]
+name = "blocked"
+required-features = ["test-keys"]
+
+[[test]]
+name = "cli_surface"
+required-features = ["test-keys"]
+
+[[test]]
+name = "delete"
+required-features = ["test-keys"]
+
+[[test]]
+name = "e2e"
+required-features = ["test-keys"]
+
+[[test]]
+name = "hosting"
+required-features = ["test-keys"]
+
+[[test]]
+name = "profiles"
+required-features = ["test-keys"]
+
+[[test]]
+name = "reschedule"
+required-features = ["test-keys"]
+
 [dev-dependencies]
 assert_cmd = "2"
 predicates = "3"

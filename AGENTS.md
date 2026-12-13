@@ -85,8 +85,10 @@ opens or a secret is read.
 
 ## Tests are offline, always
 
-`cargo test` and `make verify` reach no Meta host and no Keychain.
-`META_KEYCHAIN_SERVICE` makes the vault a test one under
+`make test` and `make verify` reach no Meta host and no Keychain. The
+tests run with the cargo feature `test-keys` (`make test`, or `cargo test
+--features test-keys`); a build without it has none of what follows, and
+`make smoke` checks that. `META_KEYCHAIN_SERVICE` makes the vault a test one under
 `$XDG_CONFIG_HOME/meta/vault` with its key in a file; `META_TEST_ROOT`
 (honored only with it) points every host at the stand-in in
 `tests/support`, which serves Facebook Login, the Graph API, the upload host

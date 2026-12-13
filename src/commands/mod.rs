@@ -259,9 +259,12 @@ impl Ctx {
     /// The hosts a run talks to, or the test root for all of them.
     pub fn hosts(&self, cfg: &Config) -> Hosts {
         let v = cfg.graph_version();
+        #[cfg(feature = "test-keys")]
         let root = std::env::var(TEST_ROOT_ENV)
             .ok()
             .filter(|r| !r.trim().is_empty() && store::hermetic());
+        #[cfg(not(feature = "test-keys"))]
+        let root: Option<String> = None;
         match root {
             Some(r) => {
                 let r = r.trim_end_matches('/');
