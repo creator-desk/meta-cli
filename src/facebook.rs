@@ -20,6 +20,11 @@ likes.summary(total_count).limit(0),comments.summary(total_count).limit(0)";
 /// publishing phase.
 pub const VIDEO_DELETE_FIELDS: &str = "from{id},status";
 
+/// What `comments like` reads of a comment: whether the Page likes it
+/// (`user_likes`, for the token's own Page). The Comment node has no
+/// `can_like`; asking for it would fail the read.
+pub const LIKE_FIELDS: &str = "user_likes";
+
 /// The comment fields `comments list` reads, a reply's included.
 pub const COMMENT_FIELDS: &str = "id,message,created_time,from{id,name},like_count,is_hidden,permalink_url,\
 comments{id,message,created_time,from{id,name},like_count,is_hidden,permalink_url}";

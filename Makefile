@@ -76,7 +76,7 @@ smoke: build
 		test $$? -eq 3 || { echo "smoke: a read without a sign-in did not exit 3"; exit 1; }
 	@for c in "auth login" "auth status" "auth logout" "auth set-app" "auth key" registration \
 		"accounts list" "posts list" "posts get" "posts create" "posts publish" "posts delete" "posts reschedule" \
-		"comments list" "comments unanswered" "comments reply" api \
+		"comments list" "comments unanswered" "comments reply" "comments like" api \
 		"config show" "config set" "hosting set-r2" "hosting status" "hosting unset" \
 		"profiles list" "profiles add" "profiles rename" "profiles remove" "profiles adopt"; do \
 		./target/debug/$(BIN) $$c --help >/dev/null || exit 1; done

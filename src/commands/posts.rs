@@ -37,7 +37,7 @@ use crate::{facebook, instagram, now, r2, sigv4, threads, time, upload, CMD};
 const POLL: Duration = Duration::from_secs(10);
 
 /// How many times a changed or deleted post is read for the change to show.
-const CHANGE_READS: u32 = 3;
+pub(crate) const CHANGE_READS: u32 = 3;
 
 /// A post due within this many seconds counts as going out: a deletion is
 /// tried up to three times, with waits of up to 30 seconds between.
@@ -1125,7 +1125,7 @@ pub fn id_of(v: &Value, key: &str, what: &str) -> Result<String, CliError> {
     Ok(id)
 }
 
-fn poll_interval() -> Duration {
+pub(crate) fn poll_interval() -> Duration {
     #[cfg(feature = "test-keys")]
     if crate::store::hermetic() {
         if let Some(ms) = std::env::var(TEST_POLL_ENV).ok().and_then(|v| v.parse::<u64>().ok()) {
@@ -1692,7 +1692,7 @@ fn as_post(m: &Value, id: &str) -> Result<Post, CliError> {
 /// The post as Facebook has it, when it is the Page's own. A Page post's id
 /// starts with the Page's, which a comment's does not; a video names its
 /// Page in `from`.
-fn ours(api: &Api<'_, BlockingTransport>, page: &str, id: &str) -> Result<Value, CliError> {
+pub(crate) fn ours(api: &Api<'_, BlockingTransport>, page: &str, id: &str) -> Result<Value, CliError> {
     let not_ours = || CliError::Usage(format!("{id} is not a post of the signed-in Page"));
     let video = !id.contains('_');
     let fields = if video {

@@ -31,7 +31,7 @@ pub const FACEBOOK_SCOPES: &[Scope] = &[
     },
     Scope {
         name: "pages_manage_engagement",
-        for_what: "reply to comments as the Page",
+        for_what: "reply to and like comments as the Page",
     },
     Scope {
         name: "read_insights",

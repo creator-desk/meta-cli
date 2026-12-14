@@ -360,6 +360,12 @@ pub enum CommentsCmd {
     /// `reply <COMMENT_ID> <TEXT> --post <POST_ID>`. Needs --platform. Asks
     /// first unless --force.
     Reply(ReplyArgs),
+    /// Like a comment on one of our Facebook Page's posts, as the Page, or
+    /// take the like back with --undo (comment-like/v1):
+    /// `like <POST_ID> <COMMENT_ID>`, or `like <COMMENT_ID> --post <POST_ID>`.
+    /// Facebook only: Instagram's and Threads' APIs cannot like a comment.
+    /// Reads the comment before and after. Asks first unless --force.
+    Like(LikeArgs),
 }
 
 #[derive(Args, Debug)]
@@ -384,15 +390,35 @@ pub struct ReplyArgs {
     /// The post the comment is on (with two arguments).
     #[arg(long, value_name = "POST_ID")]
     pub post: Option<String>,
-    /// Like the comment too: refused on every platform (exit 2). Instagram's
-    /// and Threads' APIs cannot like a comment, and on Facebook a like on
-    /// someone's comment stays with a person in the app.
+    /// Like the comment too: refused (exit 2). On Facebook, `comments like`
+    /// likes it once the reply is sent; Instagram's and Threads' APIs cannot
+    /// like a comment.
     #[arg(long)]
     pub like: bool,
     /// Show what would be sent, without sending it.
     #[arg(long)]
     pub dry_run: bool,
     /// Reply without asking (required with --json or without a terminal).
+    #[arg(long)]
+    pub force: bool,
+}
+
+#[derive(Args, Debug)]
+pub struct LikeArgs {
+    /// `<POST_ID> <COMMENT_ID>`, or `<COMMENT_ID>` with --post.
+    #[arg(value_name = "ARGS", num_args = 1..=2, required = true)]
+    pub args: Vec<String>,
+    /// The post the comment is on (with one argument). It must be the
+    /// signed-in Page's.
+    #[arg(long, value_name = "POST_ID")]
+    pub post: Option<String>,
+    /// Take the Page's like back.
+    #[arg(long)]
+    pub undo: bool,
+    /// Read the comment and show what would change, without changing it.
+    #[arg(long)]
+    pub dry_run: bool,
+    /// Like without asking (required with --json or without a terminal).
     #[arg(long)]
     pub force: bool,
 }
