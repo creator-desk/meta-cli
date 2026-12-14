@@ -16,12 +16,33 @@ the Page, are the only things it writes outside its own posts.
 
 ## Install
 
+From a checkout, which builds and signs the binary:
+
 ```sh
+git clone https://github.com/creator-desk/meta-cli
+cd meta-cli
 make install          # cargo install --locked, then signs the binary (macOS)
 meta --version
 ```
 
-`meta self-update` installs the latest release once there is one.
+Or from a [release](https://github.com/creator-desk/meta-cli/releases/latest):
+each one has `meta-<target>.tar.gz` and its `.sha256` for
+`aarch64-apple-darwin`, `x86_64-apple-darwin` and `x86_64-unknown-linux-gnu`.
+
+```sh
+t=aarch64-apple-darwin
+curl -fLO "https://github.com/creator-desk/meta-cli/releases/latest/download/meta-$t.tar.gz"
+curl -fLO "https://github.com/creator-desk/meta-cli/releases/latest/download/meta-$t.tar.gz.sha256"
+shasum -a 256 -c "meta-$t.tar.gz.sha256"
+tar -xzf "meta-$t.tar.gz" meta
+mkdir -p ~/.local/bin && install -m 0755 meta ~/.local/bin/meta   # any directory on PATH
+meta --version
+```
+
+`meta self-update` replaces the binary with the latest release from
+creator-desk/meta-cli. A release binary is not signed by `make install`'s
+identity, so on macOS the Keychain asks once more for the vault key after an
+update or a release install.
 
 ## Profiles
 
