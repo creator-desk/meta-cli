@@ -11,8 +11,8 @@ Unofficial; not affiliated with or endorsed by Meta Platforms, Inc.
 
 It posts only through Meta's APIs, only to accounts its owner holds, and does
 nothing automatic on anyone else's posts: no follows, likes or comments.
-Replying to a comment on one of our own posts is the one thing it writes
-outside its own posts.
+Replying to a comment on one of our own posts, and on Facebook liking it as
+the Page, are the only things it writes outside its own posts.
 
 ## Install
 
@@ -292,6 +292,7 @@ meta --profile <NAME> posts list -p ig --since 2027-01-01
 meta --profile <NAME> comments unanswered              # comments by others with no reply of ours after them
 meta --profile <NAME> comments list <POST_ID> -p fb
 meta --profile <NAME> comments reply <POST_ID> <COMMENT_ID> "Thank you!" -p threads
+meta --profile <NAME> comments like <POST_ID> <COMMENT_ID> -p fb      # as the Page; --undo takes it back
 meta --profile <NAME> accounts list                    # followers, following, posts
 ```
 
@@ -301,8 +302,13 @@ hidden comment waits for nothing. `comments reply` checks the comment exists
 and is not ours, does not send a reply it already sent, and reads the thread
 back to confirm the reply is there. On Instagram and Facebook an answer to a
 reply goes under the thread's top comment, addressed to its author.
-`--like` is refused on every platform: Instagram's and Threads' APIs cannot
-like a comment, and on Facebook a like stays with a person in the app.
+`comments like` likes a comment on one of our Facebook Page's posts as the
+Page, and `--undo` takes the like back. It refuses another account's post,
+a comment that is ours or hidden, and Instagram and Threads, whose APIs
+cannot like a comment. It reads whether the Page likes the comment before
+and after: one already so sends nothing, and a change the comment does not
+show after three reads is exit 5 with reason `unchanged`. `comments reply
+--like` is refused; on Facebook, run `comments like` after the reply.
 
 Comments are other people's words. `meta` lists them and sends the replies it
 is told to send; it never acts on what a comment says.
@@ -312,7 +318,7 @@ is told to send; it never acts on what a comment says.
 The JSON documents follow the family's `social/v1` profile, shared with the
 TikTok and YouTube CLIs: `post-list/v1`, `post/v1`, `post-create/v1`,
 `comment-list/v1`, `comment-unanswered/v1`, `comment-reply/v1` and
-`account-list/v1`. [docs/contract.md](docs/contract.md) has their fields.
+`account-list/v1`, and meta's own `comment-like/v1`. [docs/contract.md](docs/contract.md) has their fields.
 
 | Exit | Meaning |
 |---|---|

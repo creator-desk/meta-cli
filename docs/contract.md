@@ -75,6 +75,20 @@ when the same reply was already there and nothing was sent; `verified` is
 whether the reply showed in the thread when read back. `--like` is refused
 (exit 2) on every platform, so `liked` never appears.
 
+`comment-like/v1` is meta's own, outside `social/v1`, and its `liked` (the
+Page's like on the comment) has nothing to do with the refused reply flag: `{schema, platform,
+post_id, comment_id, action, author, text, dry_run, was_liked, liked, sent,
+confirmed}`, with `would` on a dry run and `warning` and `warning_reason`
+when there is something to add. `action` is `like`, or `unlike` with
+`--undo`. `was_liked` is whether the Page liked the comment before; `liked`
+whether it does now, `null` when the read after failed. `sent` is whether a
+like or unlike went to Facebook: `false` on a dry run and when the comment
+already was as asked. `confirmed` is `true` when the comment shows the state
+asked for, `null` on a dry run or when the read after failed. A change the
+comment does not show is an error, not this document: exit 5 with reason
+`unchanged`, or `refused` when Facebook answered `success: false`. A comment
+that is not in the post's thread, or is gone, is exit 4.
+
 ## Writing a post
 
 `post-create/v1` is `{schema, platform, status, dry_run, id, url,

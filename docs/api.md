@@ -194,6 +194,17 @@ otherwise; `--facebook-as` overrides.
   `from` is **absent** for a commenter who has not granted the app access
   (most of them, in development mode); meta shows them as `someone`.
 - A reply: `POST /{comment}/comments` with `message`.
+- A like as the Page: `POST /{comment}/likes`, and `DELETE` to take it
+  back, with the Page's token and `pages_manage_engagement`. Whether the
+  Page likes a comment: `GET /{comment}?fields=user_likes`, where
+  `user_likes` is for the token's own Page. The Comment node has **no
+  `can_like`** (it is on the likes edge's summary), and an unknown field
+  fails the read. Meta's limits: the Page must be able to like the object,
+  a like needs the `CREATE_CONTENT` task and a DELETE the `MODERATE` task,
+  and the DELETE's text says "Page objects" without naming comments. Code
+  200 is a missing permission (exit 3). **Unverified** live: all of it, and
+  whether `user_likes` shows a change at once, so meta reads it up to three
+  times, 10 seconds apart.
 
 - A video's `scheduled_publish_time` is **text**
   (`2027-01-06T18:00:00+0000`), as is its `status.publishing_phase.publish_time`;

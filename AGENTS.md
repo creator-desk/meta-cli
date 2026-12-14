@@ -70,8 +70,10 @@ opens or a secret is read.
 
 - Post through Meta's official APIs only. No automated follows, likes or
   comments on other people's posts. Replying to comments on our own posts
-  is the one write on others' words; `comments reply` refuses a comment
-  that is ours or hidden, and there is no command to like, hide or delete a
+  and, on Facebook, liking them as the Page (the owner's word)
+  are the only writes on others' words. `comments reply` and `comments
+  like` refuse a comment that is ours or hidden, `comments like` a post
+  that is not our Page's, and there is no command to hide or delete a
   comment. `posts delete` takes only a post of our own Page, and a published
   one only with `--published`.
 - A post with a referral link says so in its caption; `posts create`

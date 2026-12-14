@@ -172,6 +172,23 @@ pub struct State {
     pub deleted: Vec<String>,
     /// Reads that still find an object after its deletion.
     pub delete_lag: usize,
+    /// Comments the Page likes.
+    pub liked: Vec<String>,
+    /// How a like, or taking one back, is answered.
+    pub liking: Liking,
+    /// Reads that still show a comment's old state after a change.
+    pub like_lag: usize,
+    /// Reads left that show the old state.
+    pub like_lag_left: usize,
+    /// Facebook comments shown as hidden.
+    pub hidden: Vec<String>,
+    /// After a like or an unlike, reads of the comment's state answer this
+    /// status (404: gone; else a server error).
+    pub like_read_after: Option<u16>,
+    /// A like or an unlike was sent.
+    pub like_written: bool,
+    /// Reads of the comment's state leave `user_likes` out.
+    pub user_likes_absent: bool,
     /// The R2 bucket's objects by key.
     pub objects: BTreeMap<String, Object>,
     /// The bucket's public address answers this status to everything.
@@ -222,6 +239,91 @@ pub enum Deletion {
     ServerError,
     /// Deleted, and the first answer is a 502.
     LostAnswer,
+}
+
+#[derive(Clone, Copy, Default, PartialEq)]
+pub enum Liking {
+    #[default]
+    Works,
+    /// `{"success": false}`, and nothing changes.
+    SaysNo,
+    /// The error Meta also gives for an object it does not have, and
+    /// nothing changes.
+    Unsupported,
+    /// The Page's token lacks the permission.
+    Forbidden,
+    /// `{"success": true}`, and nothing changes.
+    Ignored,
+    /// Changed, and the answer is a 502.
+    LostAnswer,
+}
+
+/// The Facebook comments the stand-in has, replies posted included.
+fn fb_comment_ids(st: &State) -> Vec<String> {
+    let v = fixture("graph/fb-comments.json");
+    let mut ids = Vec::new();
+    for c in v["data"].as_array().unwrap() {
+        ids.push(c["id"].as_str().unwrap().to_string());
+        for r in c["comments"]["data"].as_array().into_iter().flatten() {
+            ids.push(r["id"].as_str().unwrap().to_string());
+        }
+    }
+    ids.extend(st.replies.iter().map(|(_, id, _)| id.clone()));
+    ids
+}
+
+/// `POST` or `DELETE /{comment}/likes`.
+fn like_comment(req: &Req, st: &mut State, comment: &str) -> (u16, Value) {
+    if !fb_comment_ids(st).iter().any(|c| c == comment) {
+        return not_found();
+    }
+    let want = req.method == "POST";
+    st.like_written = true;
+    let change = |st: &mut State| {
+        st.liked.retain(|c| c != comment);
+        if want {
+            st.liked.push(comment.to_string());
+        }
+        st.like_lag_left = st.like_lag;
+    };
+    match st.liking {
+        Liking::Works => {
+            change(st);
+            (200, json!({"success": true}))
+        }
+        Liking::SaysNo => (200, json!({"success": false})),
+        Liking::Unsupported => not_found(),
+        Liking::Forbidden => (
+            400,
+            json!({"error": {"message": "Permissions error", "type": "OAuthException", "code": 200}}),
+        ),
+        Liking::Ignored => (200, json!({"success": true})),
+        Liking::LostAnswer => {
+            change(st);
+            (502, json!({}))
+        }
+    }
+}
+
+/// A comment's `user_likes`, the old state while a change lags.
+fn comment_likes(st: &mut State, comment: &str) -> (u16, Value) {
+    if !fb_comment_ids(st).iter().any(|c| c == comment) {
+        return not_found();
+    }
+    match st.like_read_after.filter(|_| st.like_written) {
+        Some(404) => return not_found(),
+        Some(status) => return (status, json!({})),
+        None => {}
+    }
+    if st.user_likes_absent {
+        return (200, json!({"id": comment}));
+    }
+    let mut liked = st.liked.iter().any(|c| c == comment);
+    if st.like_lag_left > 0 {
+        st.like_lag_left -= 1;
+        liked = !liked;
+    }
+    (200, json!({"user_likes": liked, "id": comment}))
 }
 
 /// An object in the stand-in's R2 bucket.
@@ -296,6 +398,12 @@ impl Server {
 
     pub fn set(&self, f: impl FnOnce(&mut State)) {
         f(&mut self.state.lock().unwrap());
+    }
+
+    /// Something read from the state.
+    #[allow(dead_code)]
+    pub fn state<T>(&self, f: impl FnOnce(&State) -> T) -> T {
+        f(&self.state.lock().unwrap())
     }
 }
 
@@ -484,6 +592,15 @@ fn graph(req: &Req, st: &mut State, rest: &str) -> (u16, Value) {
     }
     let fields = req.q("fields").unwrap_or("");
     let id = rest.trim_start_matches('/').to_string();
+    if let Some(comment) = id.strip_suffix("/likes") {
+        return match req.method.as_str() {
+            "POST" | "DELETE" => like_comment(req, st, comment),
+            _ => not_found(),
+        };
+    }
+    if req.method == "GET" && fields == "user_likes" {
+        return comment_likes(st, &id);
+    }
     if st.deleted.contains(&id) {
         if req.method == "GET" && st.delete_lag > 0 {
             st.delete_lag -= 1;
@@ -579,16 +696,21 @@ fn graph(req: &Req, st: &mut State, rest: &str) -> (u16, Value) {
             }
             (200, v)
         }
-        ("GET", r) if r == format!("{page}_200000000000001/comments") => (
-            200,
-            with_replies(
+        ("GET", r) if r == format!("{page}_200000000000001/comments") => {
+            let mut v = with_replies(
                 fixture("graph/fb-comments.json"),
                 st,
                 "comments",
                 PAGE,
                 "Example Studio",
-            ),
-        ),
+            );
+            for c in v["data"].as_array_mut().unwrap() {
+                if st.hidden.iter().any(|h| c["id"] == h.as_str()) {
+                    c["is_hidden"] = true.into();
+                }
+            }
+            (200, v)
+        }
         ("GET", r) if r.starts_with(&format!("{page}_2")) => {
             let id = r.trim_start_matches('/');
             let posts = fixture("graph/fb-posts.json");

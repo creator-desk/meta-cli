@@ -1,4 +1,4 @@
-//! `meta comments list|unanswered|reply`.
+//! `meta comments list|unanswered|reply|like`.
 //!
 //! A thread is a top comment and the replies under it, in time order. A
 //! comment waits for an answer when someone else wrote it and no reply of
@@ -8,14 +8,17 @@
 //! Instagram and Facebook take a reply under a top comment only; an answer
 //! to a reply goes under its thread's top comment, addressed to the reply's
 //! author. Threads takes a reply to any reply.
+//!
+//! Only Facebook's API likes a comment, as the Page. `comments like` takes
+//! a comment on one of the Page's own posts, never anyone else's.
 
-use pk_cli_core::{confirm, output, CliError, Paged};
-use serde_json::{json, Value};
+use pk_cli_core::{confirm, output, CliError, Paged, Reason};
+use serde_json::{json, Map, Value};
 
 use super::posts::{self, Listed};
 use super::sources::Signed;
 use super::{check_id, to_json, Ctx};
-use crate::cli::{CommentsCmd, CommentsListArgs, ListArgs, ReplyArgs, UnansweredArgs};
+use crate::cli::{CommentsCmd, CommentsListArgs, LikeArgs, ListArgs, ReplyArgs, UnansweredArgs};
 use crate::dto::{self, one_line, Comment, CommentReply, FailedPost, Unanswered, Waiting};
 use crate::platform::Platform;
 use crate::{facebook, graph, instagram, threads, CMD};
@@ -23,11 +26,16 @@ use crate::{facebook, graph, instagram, threads, CMD};
 /// The most comments read from one post (Meta's pages of 25 to 100).
 const MAX_COMMENTS: usize = 1000;
 
+/// `comments like` sent the like, or took it back, and the comment still
+/// shows the old state.
+const UNCHANGED: Reason = Reason::Provider("unchanged");
+
 pub fn run(ctx: &Ctx, cmd: &CommentsCmd) -> Result<(), CliError> {
     match cmd {
         CommentsCmd::List(a) => list(ctx, a),
         CommentsCmd::Unanswered(a) => unanswered(ctx, a),
         CommentsCmd::Reply(a) => reply(ctx, a),
+        CommentsCmd::Like(a) => like(ctx, a),
     }
 }
 
@@ -257,9 +265,9 @@ fn reply(ctx: &Ctx, a: &ReplyArgs) -> Result<(), CliError> {
     let platform = ctx.need_platform("comments reply")?;
     if a.like {
         return Err(CliError::Usage(format!(
-            "meta does not like comments: {}",
+            "reply does not like the comment: {}",
             match platform {
-                Platform::Facebook => "a like on someone's comment stays with a person in the Facebook app",
+                Platform::Facebook => "`comments like` does, once the reply is sent",
                 _ => "the API has no way to like a comment",
             }
         )));
@@ -377,6 +385,222 @@ fn emit_reply(ctx: &Ctx, doc: &CommentReply) -> Result<(), CliError> {
             if v["verified"] == false {
                 eprintln!("warning: the reply did not show in the thread when read back");
             }
+        }
+    });
+    Ok(())
+}
+
+/// The like's target: the post and the comment.
+fn like_target(a: &LikeArgs) -> Result<(String, String), CliError> {
+    let (post, comment) = match a.args.as_slice() {
+        [post, comment] => {
+            if a.post.as_ref().is_some_and(|p| p != post) {
+                return Err(CliError::Usage(format!("--post names another post than `{post}`")));
+            }
+            (post.clone(), comment.clone())
+        }
+        [comment] => {
+            let post = a
+                .post
+                .clone()
+                .ok_or_else(|| CliError::Usage("give the post: `like <POST_ID> <COMMENT_ID>`, or --post".into()))?;
+            (post, comment.clone())
+        }
+        _ => return Err(CliError::Usage("`like <POST_ID> <COMMENT_ID>`".into())),
+    };
+    check_id(&post, "post")?;
+    check_id(&comment, "comment")?;
+    Ok((post, comment))
+}
+
+/// Like a comment on one of the Page's posts as the Page, or take the like
+/// back. The post must be the Page's and the comment in its thread, by
+/// someone else and not hidden. The comment's own `user_likes` is read
+/// before and after: one already so sends nothing, and the read after
+/// decides the outcome, whatever Facebook answered.
+fn like(ctx: &Ctx, a: &LikeArgs) -> Result<(), CliError> {
+    let platform = ctx.need_platform("comments like")?;
+    if platform != Platform::Facebook {
+        return Err(CliError::Usage(format!(
+            "{}'s API cannot like a comment; only Facebook's can",
+            platform.title()
+        )));
+    }
+    let (post_id, comment_id) = like_target(a)?;
+    let want = !a.undo;
+    let verb = if want { "like" } else { "unlike" };
+    confirm::require_confirmable(
+        a.force || a.dry_run,
+        ctx.common.interactive(),
+        &format!("{verb} Facebook comment {comment_id}"),
+    )?;
+    let signed = Signed::open(ctx)?;
+    let (api, s) = signed.graph_page_api()?;
+    posts::ours(&api, &s.page_id, &post_id)?;
+    let t = read(&signed, platform, &post_id)?;
+    let (_, c) = dto::find(&t.comments, &comment_id).ok_or_else(|| {
+        let among = if t.cut { " among those meta read" } else { "" };
+        CliError::NotFound(format!("post {post_id} has no comment {comment_id}{among}"))
+            .with_remedy(format!("`{CMD} comments list {post_id} --platform facebook`"))
+    })?;
+    if c.yours {
+        return Err(CliError::Usage(format!("comment {comment_id} is the Page's own")));
+    }
+    if dto::is_hidden(c) {
+        return Err(CliError::Usage(format!("comment {comment_id} is hidden")));
+    }
+    let path = format!("/{comment_id}");
+    let state = api.get(&path, &[("fields", facebook::LIKE_FIELDS.to_string())])?;
+    let was = user_likes(&state, &comment_id)?;
+
+    let mut v = Map::new();
+    v.insert("platform".into(), platform.name().into());
+    v.insert("post_id".into(), post_id.clone().into());
+    v.insert("comment_id".into(), comment_id.clone().into());
+    v.insert("action".into(), verb.into());
+    v.insert("author".into(), c.author.clone().into());
+    v.insert("text".into(), c.text.clone().into());
+    v.insert("dry_run".into(), a.dry_run.into());
+    v.insert("was_liked".into(), was.into());
+    v.insert("liked".into(), was.into());
+    v.insert("sent".into(), false.into());
+    if was == want {
+        v.insert("confirmed".into(), true.into());
+        return emit_like(ctx, v);
+    }
+    let prompt = format!(
+        "{verb} {}'s comment {comment_id} on Facebook: \"{}\"",
+        one_line(&c.author, 30),
+        one_line(&c.text, 60)
+    );
+    v.insert("confirmed".into(), Value::Null);
+    if a.dry_run {
+        v.insert("would".into(), prompt.into());
+        return emit_like(ctx, v);
+    }
+    confirm::gate(&ctx.common, a.force, &prompt)?;
+
+    let likes = format!("{path}/likes");
+    let answer = if want {
+        api.post(&likes, &[])
+    } else {
+        api.delete(&likes)
+    };
+    v.insert("sent".into(), true.into());
+    let (failed, said_no) = match answer {
+        Ok(r) if r["success"] == false => (
+            Some(CliError::Upstream(format!("Facebook did not {verb} comment {comment_id}")).because(graph::REFUSED)),
+            true,
+        ),
+        Ok(_) => (None, false),
+        Err(e) if e.is_auth() || graph::is_blocked(&e) => return Err(e),
+        Err(e) => (Some(e), false),
+    };
+    let still = if want {
+        "not liked by the Page"
+    } else {
+        "liked by the Page"
+    };
+    // A refusal is read once. Any other answer may hide a change that has
+    // yet to show, or one whose answer was lost.
+    match (shows(&api, &path, &comment_id, want, !said_no), failed) {
+        (Ok(true), failed) => {
+            v.insert("liked".into(), want.into());
+            v.insert("confirmed".into(), true.into());
+            if let Some(e) = failed {
+                posts::warn_unread(
+                    &mut v,
+                    "Facebook answered with an error, and the comment shows the change",
+                    &e,
+                );
+            }
+        }
+        (Err(read), _) if graph::is_blocked(&read) || read.is_auth() => return Err(read),
+        (Err(read), _) if read.exit_code() == 4 => {
+            return Err(CliError::NotFound(format!(
+                "comment {comment_id} is gone from Facebook"
+            )))
+        }
+        (Ok(false), Some(e)) => {
+            let why = e.reason().unwrap_or(UNCHANGED);
+            return Err(
+                CliError::Upstream(format!("comment {comment_id} is still {still}: {}", e.message())).because(why),
+            );
+        }
+        (Ok(false), None) => {
+            return Err(CliError::Upstream(format!(
+                "Facebook answered the {verb} as done, but comment {comment_id} is still {still}"
+            ))
+            .because(UNCHANGED))
+        }
+        (Err(read), Some(e)) => {
+            let why = read.reason().or_else(|| e.reason()).unwrap_or(UNCHANGED);
+            return Err(CliError::Upstream(format!(
+                "comment {comment_id} may or may not be {verb}d: {}; and reading it back failed: {}",
+                e.message(),
+                read.message()
+            ))
+            .because(why));
+        }
+        (Err(read), None) => {
+            v.insert("liked".into(), Value::Null);
+            posts::warn_unread(
+                &mut v,
+                "Facebook said it was done, but reading the comment back failed",
+                &read,
+            );
+        }
+    }
+    emit_like(ctx, v)
+}
+
+/// Whether the Page likes the comment, from a read of `LIKE_FIELDS`.
+fn user_likes(state: &Value, comment_id: &str) -> Result<bool, CliError> {
+    state["user_likes"].as_bool().ok_or_else(|| {
+        CliError::Upstream(format!(
+            "Facebook's read of comment {comment_id} does not say whether the Page likes it"
+        ))
+    })
+}
+
+/// Whether the comment now shows `want`; `wait` reads it again for a change
+/// that has yet to show.
+fn shows(
+    api: &graph::Api<'_, pk_cli_http::BlockingTransport>,
+    path: &str,
+    comment_id: &str,
+    want: bool,
+    wait: bool,
+) -> Result<bool, CliError> {
+    let reads = if wait { posts::CHANGE_READS } else { 1 };
+    for n in 1..=reads {
+        let state = api.get(path, &[("fields", facebook::LIKE_FIELDS.to_string())])?;
+        if user_likes(&state, comment_id)? == want {
+            return Ok(true);
+        }
+        if n < reads {
+            std::thread::sleep(posts::poll_interval());
+        }
+    }
+    Ok(false)
+}
+
+fn emit_like(ctx: &Ctx, v: Map<String, Value>) -> Result<(), CliError> {
+    output::emit(ctx.json(), "comment-like", Value::Object(v), |v| {
+        let id = v["comment_id"].as_str().unwrap_or("-");
+        let by = one_line(v["author"].as_str().unwrap_or("-"), 30);
+        let liking = v["action"] == "like";
+        if let Some(w) = v["would"].as_str() {
+            println!("Dry run: would {w}. Nothing was sent.");
+        } else if v["sent"] == false {
+            let state = if liking { "already liked" } else { "not liked" };
+            println!("{by}'s comment {id} is {state} by the Page; nothing sent.");
+        } else {
+            let done = if liking { "Liked" } else { "Took back the like on" };
+            println!("{done} {by}'s comment {id}.");
+        }
+        if let Some(w) = v["warning"].as_str() {
+            eprintln!("warning: {w}");
         }
     });
     Ok(())
