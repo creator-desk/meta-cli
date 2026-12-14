@@ -189,6 +189,8 @@ pub struct State {
     pub like_written: bool,
     /// Reads of the comment's state leave `user_likes` out.
     pub user_likes_absent: bool,
+    /// Another account's username, as the Threads post's author.
+    pub threads_post_user: Option<String>,
     /// The R2 bucket's objects by key.
     pub objects: BTreeMap<String, Object>,
     /// The bucket's public address answers this status to everything.
@@ -849,7 +851,13 @@ fn threads(req: &Req, st: &mut State, rest: &str) -> (u16, Value) {
         ("GET", "/me") => (200, fixture("threads/me.json")),
         ("GET", "/me/threads") => (200, fixture("threads/posts.json")),
         ("GET", "/me/threads_insights") => (200, fixture("threads/profile-insights.json")),
-        ("GET", "/18000000000000001") => (200, fixture("threads/post.json")),
+        ("GET", "/18000000000000001") => {
+            let mut v = fixture("threads/post.json");
+            if let Some(u) = &st.threads_post_user {
+                v["username"] = u.clone().into();
+            }
+            (200, v)
+        }
         ("GET", "/18000000000000001/insights") => (200, fixture("threads/insights.json")),
         ("GET", "/18000000000000001/conversation") => {
             let mut v = fixture("threads/conversation.json");

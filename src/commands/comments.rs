@@ -292,6 +292,7 @@ fn reply(ctx: &Ctx, a: &ReplyArgs) -> Result<(), CliError> {
     );
     confirm::gate(&ctx.common, a.force, &prompt)?;
     let signed = Signed::open(ctx)?;
+    own_post(&signed, platform, &post_id)?;
     let t = read(&signed, platform, &post_id)?;
     let (top, target) = dto::find(&t.comments, &comment_id).ok_or_else(|| {
         CliError::NotFound(format!("post {post_id} has no comment {comment_id} meta can read")).with_remedy(format!(
@@ -364,6 +365,38 @@ fn reply(ctx: &Ctx, a: &ReplyArgs) -> Result<(), CliError> {
         }
     }
     emit_reply(ctx, &doc)
+}
+
+/// Refuse a post that is not ours: meta answers comments on our own posts
+/// only. A Page's token and a Threads token can both comment on other
+/// people's posts. Instagram's API reads and answers comments only on the
+/// account's own media, so it needs no check here.
+fn own_post(signed: &Signed, p: Platform, post_id: &str) -> Result<(), CliError> {
+    match p {
+        Platform::Facebook => {
+            let (api, s) = signed.graph_page_api()?;
+            posts::ours(&api, &s.page_id, post_id).map(|_| ())
+        }
+        Platform::Threads => {
+            let (api, s) = signed.threads_api()?;
+            let by = |path: &str| -> Result<Option<String>, CliError> {
+                let m = api.get(path, &[("fields", "username".to_string())])?;
+                Ok(m["username"].as_str().map(str::to_string))
+            };
+            let mine = match s.username.clone() {
+                Some(u) => u,
+                None => by("/me")?
+                    .ok_or_else(|| CliError::Upstream("Threads did not say the signed-in account's username".into()))?,
+            };
+            match by(&format!("/{post_id}"))? {
+                Some(u) if u.eq_ignore_ascii_case(&mine) => Ok(()),
+                _ => Err(CliError::Usage(format!(
+                    "{post_id} is not a post of the signed-in Threads account"
+                ))),
+            }
+        }
+        Platform::Instagram => Ok(()),
+    }
 }
 
 fn emit_reply(ctx: &Ctx, doc: &CommentReply) -> Result<(), CliError> {
