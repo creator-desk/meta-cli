@@ -20,7 +20,7 @@ pub mod time;
 pub mod upload;
 
 pub const BIN: &str = "meta";
-pub const REPO: &str = "piekstra/meta-cli";
+pub const REPO: &str = "creator-desk/meta-cli";
 
 /// The profile this run acts on, once `--profile` has been checked.
 static PROFILE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
