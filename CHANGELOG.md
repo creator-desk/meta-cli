@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Release: every shipped binary (each target's, the x86_64 macOS slice included) and what each
+  tarball holds are searched for the tests' variable names before anything is published; a match
+  stops the release.
+- The repository is now `creator-desk/meta-cli`: `self-update` reads its releases there, and
+  `Cargo.toml` and the pages in `docs/` link there.
 - The tests' key store, a file, and their test hosts and poll times
   (`META_KEYCHAIN_SERVICE`, `META_TEST_ROOT`, `META_TEST_POLL_MS`) are in a build
   with the cargo feature `test-keys` alone. A release build has none of them, so

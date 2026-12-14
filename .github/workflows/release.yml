@@ -84,6 +84,34 @@ jobs:
             tar -czf "meta-$t.tar.gz" -C "target/$t/release" meta -C "$GITHUB_WORKSPACE" LICENSE
             sha256 "meta-$t.tar.gz" > "meta-$t.tar.gz.sha256"
           done
+      # No published binary holds the tests' key store, root or clock (the
+      # cargo feature `test-keys`): every target's binary, the x86_64 macOS
+      # slice too, and what each tarball holds are searched for their names.
+      # Searching needs no execution.
+      - name: Search every binary for the tests' names
+        env:
+          TARGETS: ${{ matrix.targets }}
+        run: |
+          set -euo pipefail
+          # grep exits 0 for found, 1 for not found and 2 when it could not read the
+          # file: only 1 lets the release go on.
+          held() {
+            for v in META_KEYCHAIN_SERVICE META_TEST_ROOT META_TEST_POLL_MS; do
+              code=0
+              grep -aq "$v" "$1" || code=$?
+              case "$code" in
+                1) ;;
+                0) echo "::error::$2 holds $v"; exit 1 ;;
+                *) echo "::error::$2 could not be searched (grep exit $code)"; exit 1 ;;
+              esac
+            done
+          }
+          for t in $TARGETS; do
+            held "target/$t/release/meta" "the $t binary"
+            unpacked="$(mktemp -d)"
+            tar -C "$unpacked" -xzf "meta-$t.tar.gz"
+            held "$unpacked/meta" "meta-$t.tar.gz"
+          done
       # A binary that builds and then fails at startup is not published. The
       # x86_64 slice cannot run on the arm64 macOS runner.
       - name: Run what this runner can run
