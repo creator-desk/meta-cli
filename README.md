@@ -35,6 +35,8 @@ curl -fLO "https://github.com/creator-desk/meta-cli/releases/latest/download/met
 curl -fLO "https://github.com/creator-desk/meta-cli/releases/latest/download/meta-$t.tar.gz.sha256"
 shasum -a 256 -c "meta-$t.tar.gz.sha256"
 tar -xzf "meta-$t.tar.gz" meta
+mkdir -p ~/.local/bin && install -m 0755 meta ~/.local/bin/meta   # any directory on PATH
+meta --version
 ```
 
 `meta self-update` replaces the binary with the latest release from
