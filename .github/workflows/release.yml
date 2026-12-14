@@ -93,9 +93,17 @@ jobs:
           TARGETS: ${{ matrix.targets }}
         run: |
           set -euo pipefail
+          # grep exits 0 for found, 1 for not found and 2 when it could not read the
+          # file: only 1 lets the release go on.
           held() {
             for v in META_KEYCHAIN_SERVICE META_TEST_ROOT META_TEST_POLL_MS; do
-              if grep -aq "$v" "$1"; then echo "::error::$2 holds $v"; exit 1; fi
+              code=0
+              grep -aq "$v" "$1" || code=$?
+              case "$code" in
+                1) ;;
+                0) echo "::error::$2 holds $v"; exit 1 ;;
+                *) echo "::error::$2 could not be searched (grep exit $code)"; exit 1 ;;
+              esac
             done
           }
           for t in $TARGETS; do
