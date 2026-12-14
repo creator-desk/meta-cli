@@ -189,6 +189,8 @@ pub struct State {
     pub like_written: bool,
     /// Reads of the comment's state leave `user_likes` out.
     pub user_likes_absent: bool,
+    /// Threads' `/me` leaves the username out.
+    pub threads_me_no_username: bool,
     /// Another account's username, as the Threads post's author.
     pub threads_post_user: Option<String>,
     /// The R2 bucket's objects by key.
@@ -848,7 +850,13 @@ fn threads(req: &Req, st: &mut State, rest: &str) -> (u16, Value) {
     }
     let user = format!("/{THREADS_USER}");
     match (req.method.as_str(), rest) {
-        ("GET", "/me") => (200, fixture("threads/me.json")),
+        ("GET", "/me") => {
+            let mut v = fixture("threads/me.json");
+            if st.threads_me_no_username {
+                v.as_object_mut().unwrap().remove("username");
+            }
+            (200, v)
+        }
         ("GET", "/me/threads") => (200, fixture("threads/posts.json")),
         ("GET", "/me/threads_insights") => (200, fixture("threads/profile-insights.json")),
         ("GET", "/18000000000000001") => {

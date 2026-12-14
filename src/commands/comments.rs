@@ -390,8 +390,13 @@ fn own_post(signed: &Signed, p: Platform, post_id: &str) -> Result<(), CliError>
             };
             match by(&format!("/{post_id}"))? {
                 Some(u) if u.eq_ignore_ascii_case(&mine) => Ok(()),
-                _ => Err(CliError::Usage(format!(
-                    "{post_id} is not a post of the signed-in Threads account"
+                Some(_) => Err(
+                    CliError::Usage(format!("{post_id} is not a post of the signed-in Threads account")).with_remedy(
+                        format!("meta replies only on our own posts; `{CMD} posts list --platform threads` lists them"),
+                    ),
+                ),
+                None => Err(CliError::Upstream(format!(
+                    "Threads did not say whose post {post_id} is"
                 ))),
             }
         }

@@ -623,6 +623,40 @@ fn a_reply_goes_only_on_our_own_post() {
 }
 
 #[test]
+fn a_threads_sign_in_without_its_username_reads_it_for_a_reply() {
+    let env = Env::new().with_apps();
+    env.server.set(|s| s.threads_me_no_username = true);
+    let (code, out, err) = env.login(&[]);
+    assert_eq!(code, 0, "login failed:\n{out}\n{err}");
+    let reply = [
+        "comments",
+        "reply",
+        "18000000000000001",
+        "18100000000000003",
+        "Thank you!",
+        "-p",
+        "threads",
+        "--force",
+    ];
+    // Threads still does not say who we are.
+    let (code, v) = env.json(&reply);
+    assert_eq!(code, 5, "{v}");
+    assert!(v["error"]["message"].as_str().unwrap().contains("username"), "{v}");
+    // It says so now; another account's post is refused, and ours is answered.
+    env.server.set(|s| {
+        s.threads_me_no_username = false;
+        s.threads_post_user = Some("someone_else".into());
+    });
+    let (code, v) = env.json(&reply);
+    assert_eq!(code, 2, "{v}");
+    assert!(env.server.sent("POST", "/threads").is_empty());
+    env.server.set(|s| s.threads_post_user = None);
+    let (code, v) = env.json(&reply);
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(env.server.sent("POST", "/threads_publish").len(), 1);
+}
+
+#[test]
 fn replies_on_facebook_and_threads() {
     let env = Env::signed_in();
     let (code, v) = env.json(&[
