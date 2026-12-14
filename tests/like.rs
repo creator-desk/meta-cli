@@ -172,26 +172,48 @@ fn only_a_comment_by_someone_else_on_our_post_is_liked() {
         v["error"]["message"].as_str().unwrap().contains("the Page's own"),
         "{v}"
     );
+    // A hidden comment.
+    env.server.set(|s| s.hidden = vec![FAN.to_string()]);
+    let (code, v) = like(&env, FAN, &["--force"]);
+    assert_eq!(code, 2, "{v}");
+    assert!(v["error"]["message"].as_str().unwrap().contains("hidden"), "{v}");
     assert_eq!(sent(&env), 0);
+}
+
+/// A signed-in account; with `undo`, the Page likes FAN already.
+fn liking(undo: bool) -> Env {
+    let env = signed_in();
+    if undo {
+        env.server.set(|s| s.liked = vec![FAN.to_string()]);
+    }
+    env
+}
+
+fn flags(undo: bool) -> &'static [&'static str] {
+    if undo {
+        &["--undo", "--force"]
+    } else {
+        &["--force"]
+    }
 }
 
 #[test]
 fn a_change_that_does_not_show_is_an_error() {
-    for (how, reason) in [
-        (Liking::SaysNo, "refused"),
-        (Liking::Ignored, "unchanged"),
-        (Liking::Unsupported, "unchanged"),
-    ] {
-        let env = signed_in();
-        env.server.set(|s| s.liking = how);
-        let (code, v) = like(&env, FAN, &["--force"]);
-        assert_eq!(code, 5, "{v}");
-        assert_eq!(v["error"]["reason"], reason, "{v}");
-        assert!(
-            v["error"]["message"].as_str().unwrap().contains("still not liked"),
-            "{v}"
-        );
-        assert_eq!(sent(&env), 1);
+    for undo in [false, true] {
+        let still = if undo { "still liked" } else { "still not liked" };
+        for (how, reason) in [
+            (Liking::SaysNo, "refused"),
+            (Liking::Ignored, "unchanged"),
+            (Liking::Unsupported, "unchanged"),
+        ] {
+            let env = liking(undo);
+            env.server.set(|s| s.liking = how);
+            let (code, v) = like(&env, FAN, flags(undo));
+            assert_eq!(code, 5, "{v}");
+            assert_eq!(v["error"]["reason"], reason, "{v}");
+            assert!(v["error"]["message"].as_str().unwrap().contains(still), "{v}");
+            assert_eq!(sent(&env), 1);
+        }
     }
 }
 
@@ -206,22 +228,81 @@ fn a_missing_permission_is_a_sign_in_problem() {
 
 #[test]
 fn the_read_after_decides() {
-    // The answer is lost, and the comment shows the like.
-    let env = signed_in();
-    env.server.set(|s| s.liking = Liking::LostAnswer);
-    let (code, v) = like(&env, FAN, &["--force"]);
-    assert_eq!(code, 0, "{v}");
-    assert_eq!((&v["liked"], &v["confirmed"]), (&true.into(), &true.into()), "{v}");
-    assert!(v["warning"].as_str().unwrap().contains("shows the change"), "{v}");
+    for undo in [false, true] {
+        // The answer is lost, and the comment shows the change.
+        let env = liking(undo);
+        env.server.set(|s| s.liking = Liking::LostAnswer);
+        let (code, v) = like(&env, FAN, flags(undo));
+        assert_eq!(code, 0, "{v}");
+        assert_eq!((&v["liked"], &v["confirmed"]), (&(!undo).into(), &true.into()), "{v}");
+        assert!(v["warning"].as_str().unwrap().contains("shows the change"), "{v}");
 
-    // A change that takes two more reads to show, and one that takes three.
-    for (lag, code_wanted) in [(2, 0), (3, 5)] {
-        let env = signed_in();
-        env.server.set(|s| s.like_lag = lag);
-        let (code, v) = like(&env, FAN, &["--force"]);
-        assert_eq!(code, code_wanted, "lag {lag}: {v}");
-        if code == 5 {
-            assert_eq!(v["error"]["reason"], "unchanged", "{v}");
+        // A change that takes two more reads to show, and one that takes three.
+        for (lag, code_wanted) in [(2, 0), (3, 5)] {
+            let env = liking(undo);
+            env.server.set(|s| s.like_lag = lag);
+            let (code, v) = like(&env, FAN, flags(undo));
+            assert_eq!(code, code_wanted, "undo {undo}, lag {lag}: {v}");
+            if code == 5 {
+                assert_eq!(v["error"]["reason"], "unchanged", "{v}");
+            }
         }
     }
+}
+
+#[test]
+fn a_read_after_that_fails_is_reported() {
+    // Sent, and the read after fails: a warning, with the state unknown.
+    let env = signed_in();
+    env.server.set(|s| s.like_read_after = Some(500));
+    let (code, v) = like(&env, FAN, &["--force"]);
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(
+        (&v["sent"], &v["liked"], &v["confirmed"]),
+        (&true.into(), &Value::Null, &Value::Null),
+        "{v}"
+    );
+    assert!(
+        v["warning"]
+            .as_str()
+            .unwrap()
+            .contains("reading the comment back failed"),
+        "{v}"
+    );
+
+    // An error, and the read after fails too.
+    let env = signed_in();
+    env.server.set(|s| {
+        s.liking = Liking::Unsupported;
+        s.like_read_after = Some(500);
+    });
+    let (code, v) = like(&env, FAN, &["--force"]);
+    assert_eq!(code, 5, "{v}");
+    assert!(
+        v["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("may or may not be liked"),
+        "{v}"
+    );
+
+    // The comment is gone by the read after.
+    let env = signed_in();
+    env.server.set(|s| s.like_read_after = Some(404));
+    let (code, v) = like(&env, FAN, &["--force"]);
+    assert_eq!(code, 4, "{v}");
+    assert!(
+        v["error"]["message"].as_str().unwrap().contains("gone from Facebook"),
+        "{v}"
+    );
+}
+
+#[test]
+fn a_read_without_user_likes_is_an_error() {
+    let env = signed_in();
+    env.server.set(|s| s.user_likes_absent = true);
+    let (code, v) = like(&env, FAN, &["--force"]);
+    assert_eq!(code, 5, "{v}");
+    assert!(v["error"]["message"].as_str().unwrap().contains("does not say"), "{v}");
+    assert_eq!(sent(&env), 0);
 }

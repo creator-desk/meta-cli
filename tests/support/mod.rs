@@ -180,6 +180,15 @@ pub struct State {
     pub like_lag: usize,
     /// Reads left that show the old state.
     pub like_lag_left: usize,
+    /// Facebook comments shown as hidden.
+    pub hidden: Vec<String>,
+    /// After a like or an unlike, reads of the comment's state answer this
+    /// status (404: gone; else a server error).
+    pub like_read_after: Option<u16>,
+    /// A like or an unlike was sent.
+    pub like_written: bool,
+    /// Reads of the comment's state leave `user_likes` out.
+    pub user_likes_absent: bool,
     /// The R2 bucket's objects by key.
     pub objects: BTreeMap<String, Object>,
     /// The bucket's public address answers this status to everything.
@@ -269,6 +278,7 @@ fn like_comment(req: &Req, st: &mut State, comment: &str) -> (u16, Value) {
         return not_found();
     }
     let want = req.method == "POST";
+    st.like_written = true;
     let change = |st: &mut State| {
         st.liked.retain(|c| c != comment);
         if want {
@@ -299,6 +309,14 @@ fn like_comment(req: &Req, st: &mut State, comment: &str) -> (u16, Value) {
 fn comment_likes(st: &mut State, comment: &str) -> (u16, Value) {
     if !fb_comment_ids(st).iter().any(|c| c == comment) {
         return not_found();
+    }
+    match st.like_read_after.filter(|_| st.like_written) {
+        Some(404) => return not_found(),
+        Some(status) => return (status, json!({})),
+        None => {}
+    }
+    if st.user_likes_absent {
+        return (200, json!({"id": comment}));
     }
     let mut liked = st.liked.iter().any(|c| c == comment);
     if st.like_lag_left > 0 {
@@ -678,16 +696,21 @@ fn graph(req: &Req, st: &mut State, rest: &str) -> (u16, Value) {
             }
             (200, v)
         }
-        ("GET", r) if r == format!("{page}_200000000000001/comments") => (
-            200,
-            with_replies(
+        ("GET", r) if r == format!("{page}_200000000000001/comments") => {
+            let mut v = with_replies(
                 fixture("graph/fb-comments.json"),
                 st,
                 "comments",
                 PAGE,
                 "Example Studio",
-            ),
-        ),
+            );
+            for c in v["data"].as_array_mut().unwrap() {
+                if st.hidden.iter().any(|h| c["id"] == h.as_str()) {
+                    c["is_hidden"] = true.into();
+                }
+            }
+            (200, v)
+        }
         ("GET", r) if r.starts_with(&format!("{page}_2")) => {
             let id = r.trim_start_matches('/');
             let posts = fixture("graph/fb-posts.json");

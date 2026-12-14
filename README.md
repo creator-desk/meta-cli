@@ -11,8 +11,8 @@ Unofficial; not affiliated with or endorsed by Meta Platforms, Inc.
 
 It posts only through Meta's APIs, only to accounts its owner holds, and does
 nothing automatic on anyone else's posts: no follows, likes or comments.
-Replying to a comment on one of our own posts is the one thing it writes
-outside its own posts.
+Replying to a comment on one of our own posts, and on Facebook liking it as
+the Page, are the only things it writes outside its own posts.
 
 ## Install
 

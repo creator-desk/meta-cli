@@ -75,7 +75,8 @@ when the same reply was already there and nothing was sent; `verified` is
 whether the reply showed in the thread when read back. `--like` is refused
 (exit 2) on every platform, so `liked` never appears.
 
-`comment-like/v1` is meta's own, outside `social/v1`: `{schema, platform,
+`comment-like/v1` is meta's own, outside `social/v1`, and its `liked` (the
+Page's like on the comment) has nothing to do with the refused reply flag: `{schema, platform,
 post_id, comment_id, action, author, text, dry_run, was_liked, liked, sent,
 confirmed}`, with `would` on a dry run and `warning` and `warning_reason`
 when there is something to add. `action` is `like`, or `unlike` with
