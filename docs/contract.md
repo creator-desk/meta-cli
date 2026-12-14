@@ -72,7 +72,9 @@ dry_run, reply_id, url}` with the extras `already`, `verified`, `warning`
 and `warning_reason`. `reply_id` is absent on a dry run. `text` is what was sent, with
 the `@author ` prefix when the answer goes to a reply. `already` is `true`
 when the same reply was already there and nothing was sent; `verified` is
-whether the reply showed in the thread when read back. `--like` is refused
+whether the reply showed in the thread when read back. A post that is not
+ours (another Page's or another Threads account's) is refused with exit 2
+before anything is sent. `--like` is refused
 (exit 2) on every platform, so `liked` never appears.
 
 `comment-like/v1` is meta's own, outside `social/v1`, and its `liked` (the

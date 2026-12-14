@@ -298,9 +298,10 @@ meta --profile <NAME> accounts list                    # followers, following, p
 
 A comment waits for an answer when someone else wrote it and no reply of ours
 comes after it in its thread; a follow-up after our reply waits again, and a
-hidden comment waits for nothing. `comments reply` checks the comment exists
-and is not ours, does not send a reply it already sent, and reads the thread
-back to confirm the reply is there. On Instagram and Facebook an answer to a
+hidden comment waits for nothing. `comments reply` refuses a post that is
+not ours (on Instagram the API does), checks the comment exists and is not
+ours, does not send a reply it already sent, and reads the thread back to
+confirm the reply is there. On Instagram and Facebook an answer to a
 reply goes under the thread's top comment, addressed to its author.
 `comments like` likes a comment on one of our Facebook Page's posts as the
 Page, and `--undo` takes the like back. It refuses another account's post,

@@ -72,8 +72,8 @@ opens or a secret is read.
   comments on other people's posts. Replying to comments on our own posts
   and, on Facebook, liking them as the Page (the owner's word)
   are the only writes on others' words. `comments reply` and `comments
-  like` refuse a comment that is ours or hidden, `comments like` a post
-  that is not our Page's, and there is no command to hide or delete a
+  like` refuse a comment that is ours or hidden, and a post that is not
+  ours (Instagram's API refuses one itself), and there is no command to hide or delete a
   comment. `posts delete` takes only a post of our own Page, and a published
   one only with `--published`.
 - A post with a referral link says so in its caption; `posts create`
