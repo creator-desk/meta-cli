@@ -240,7 +240,7 @@ fields with `token_stored`, whether this run stored a token.
 meanwhile (run it again), or something else failed on this machine, such as a
 file that cannot be written, or a keychain dialog that was denied or that macOS
 could not show, as with a locked keychain or over SSH (reason `key_not_read`:
-nothing is lost, so no new sign-in is needed; run it at the screen); 2 bad input; 3 sign-in missing, expired or short of a permission,
+nothing is lost, so no new sign-in is needed; run it from a login session that can show the dialog); 2 bad input; 3 sign-in missing, expired or short of a permission,
 or for another account than the profile's settings name (reason
 `account_mismatch`: meta sent nothing with it),
 or `auth key` without the key (reason `key_not_read`: the dialog was denied or
