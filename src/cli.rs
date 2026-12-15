@@ -117,7 +117,7 @@ pub enum AuthCmd {
     SetApp(SetAppArgs),
     /// Read the vault's key from the Keychain past every cache and say
     /// whether macOS had to ask (auth-key/v1). The first command to run after
-    /// an install, with someone at the screen.
+    /// an install; answer its dialog with Always Allow.
     Key(pk_cli_auth::key::KeyArgs),
 }
 
