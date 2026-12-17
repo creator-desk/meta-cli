@@ -44,7 +44,13 @@ pub fn run(ctx: &Ctx) -> Result<(), CliError> {
             None,
             "Check and accept the Threads tester invitation if required",
         ),
-        Step::new("threads", Some(th.is_some()), "Run auth login --only threads"),
+        Step::new(
+            "threads",
+            Some(th.as_ref().is_some_and(|s| {
+                Some(&s.user_id) == cfg.threads_user_id.as_ref() && s.expires_at.is_none_or(|at| at > crate::now())
+            })),
+            "Run auth login --only threads",
+        ),
         Step::new(
             "hosting",
             Some(cfg.r2.is_some() && store.has(crate::store::R2)?),
@@ -52,11 +58,21 @@ pub fn run(ctx: &Ctx) -> Result<(), CliError> {
         ),
     ]);
     for scope in crate::app::THREADS_SCOPES {
-        steps.push(Step::new(
+        let grant = th
+            .as_ref()
+            .filter(|s| !s.scopes.is_empty())
+            .map(|s| s.scopes.iter().any(|v| v == scope.name));
+        let mut step = Step::new(
             scope.name,
-            th.as_ref().map(|s| s.scopes.iter().any(|v| v == scope.name)),
-            "Enable this permission and repeat auth login --only threads",
-        ));
+            grant,
+            if grant.is_none() {
+                "Check this permission in the Threads app dashboard"
+            } else {
+                "Enable this permission and repeat auth login --only threads"
+            },
+        );
+        step.optional = grant.is_none();
+        steps.push(step);
     }
     emit(ctx, Report { steps })
 }

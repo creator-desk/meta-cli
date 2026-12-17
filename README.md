@@ -392,6 +392,6 @@ does not prove current access. No provider request is made.
 
 Preview Facebook edits with `meta --profile <NAME> posts edit <VIDEO_ID>
 --description "New text" --dry-run` or `meta --profile <NAME> page set
---about "New intro" --dry-run`. Omit `--dry-run` to confirm and apply.
-Use `--force` to skip the question. Grant pages_manage_metadata for the
+--about "New intro" --dry-run`. Omit `--dry-run` to apply. Confirm in an interactive terminal.
+With `--json` or without a terminal, pass `--force` to apply. Grant pages_manage_metadata for the
 Page intro and pages_manage_posts for videos. Sign in again after adding grants.

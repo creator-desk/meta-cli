@@ -34,7 +34,8 @@ pub struct Cli {
 
     /// The platform a command acts on: instagram (ig), facebook (fb) or
     /// threads. `posts list` and `comments unanswered` cover every signed-in
-    /// platform without it; the other post and comment commands need it.
+    /// platform without it. `posts edit` uses Facebook and accepts only facebook
+    /// when specified. Other post and comment commands need a platform.
     #[arg(short = 'p', long, global = true, value_name = "PLATFORM", env = "META_PLATFORM")]
     pub platform: Option<Platform>,
 

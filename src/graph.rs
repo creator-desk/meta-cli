@@ -98,6 +98,10 @@ impl<'a, T: Transport> Api<'a, T> {
     /// One request with the token, retried on Meta's transient answers.
     /// Answers the raw response when it is a success; an error is mapped.
     pub fn send(&self, build: impl Fn() -> HttpRequest) -> Result<HttpResponse, CliError> {
+        self.send_with_limit(build, ATTEMPTS)
+    }
+
+    fn send_with_limit(&self, build: impl Fn() -> HttpRequest, limit: u32) -> Result<HttpResponse, CliError> {
         let mut attempt = 0;
         loop {
             attempt += 1;
@@ -115,7 +119,7 @@ impl<'a, T: Transport> Api<'a, T> {
                 }
                 return Ok(resp);
             }
-            if attempt < ATTEMPTS && transient(&resp) {
+            if attempt < limit && transient(&resp) {
                 let wait = resp
                     .retry_after(now() as i64)
                     .unwrap_or(Duration::from_secs(1 << attempt));
@@ -139,12 +143,24 @@ impl<'a, T: Transport> Api<'a, T> {
     /// The JSON of a form POST.
     pub fn post(&self, path: &str, form: &[(&str, String)]) -> Result<Value, CliError> {
         let url = self.url(path);
+        self.post_form(url, form, ATTEMPTS)
+    }
+
+    /// Edits reconcile an uncertain result by reading the object, never resending.
+    pub fn post_once(&self, path: &str, form: &[(&str, String)]) -> Result<Value, CliError> {
+        self.post_form(self.url(path), form, 1)
+    }
+
+    fn post_form(&self, url: String, form: &[(&str, String)], limit: u32) -> Result<Value, CliError> {
         let body = form_body(form);
-        let resp = self.send(|| {
-            HttpRequest::new("POST", url.clone())
-                .header("Content-Type", "application/x-www-form-urlencoded")
-                .body(body.clone())
-        })?;
+        let resp = self.send_with_limit(
+            || {
+                HttpRequest::new("POST", url.clone())
+                    .header("Content-Type", "application/x-www-form-urlencoded")
+                    .body(body.clone())
+            },
+            limit,
+        )?;
         parse(self.which, &resp)
     }
 

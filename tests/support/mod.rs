@@ -124,6 +124,9 @@ fn decode(s: &str) -> String {
 /// What the stand-in remembers, and the faults a test turns on.
 #[derive(Default)]
 pub struct State {
+    pub omit_metadata: bool,
+    pub ignore_edit: bool,
+    pub lose_edit_response: bool,
     about: Option<String>,
     description: Option<String>,
     pub requests: Vec<Req>,
@@ -578,7 +581,16 @@ fn graph(req: &Req, st: &mut State, rest: &str) -> (u16, Value) {
             return (400, fixture("graph/error-expired-token.json"));
         }
         return match rest {
-            "/me/permissions" => (200, fixture("graph/permissions.json")),
+            "/me/permissions" => {
+                let mut permissions = fixture("graph/permissions.json");
+                if st.omit_metadata {
+                    permissions["data"]
+                        .as_array_mut()
+                        .unwrap()
+                        .retain(|p| p["permission"] != "pages_manage_metadata");
+                }
+                (200, permissions)
+            }
             "/me/accounts" => (200, fixture("graph/accounts.json")),
             _ => not_found(),
         };
@@ -634,7 +646,12 @@ fn graph(req: &Req, st: &mut State, rest: &str) -> (u16, Value) {
     }
     match (req.method.as_str(), rest) {
         ("POST", r) if r == page => {
-            st.about = req.form("about");
+            if !st.ignore_edit {
+                st.about = req.form("about");
+            }
+            if st.lose_edit_response {
+                return (502, json!({}));
+            }
             (200, json!({"success":true}))
         }
         ("GET", r) if r == page && fields == "id,about" => (200, json!({"id":PAGE,"about":st.about})),

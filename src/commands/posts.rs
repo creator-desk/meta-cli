@@ -1763,6 +1763,7 @@ pub(super) fn edit(ctx: &Ctx, video: Option<&str>, text: &str, dry_run: bool, fo
         return Err(CliError::Usage("This edit requires Facebook".into()));
     }
     if let Some(id) = video {
+        check_caption(Platform::Facebook, text)?;
         check_id(id, "video")?;
         if id.contains('_') {
             return Err(CliError::Usage("Give the video ID".into()));
@@ -1794,11 +1795,27 @@ pub(super) fn edit(ctx: &Ctx, video: Option<&str>, text: &str, dry_run: bool, fo
             &format!("Replace Facebook {field} for {id} on Page {}", s.page_id),
         )?;
         ctx.check_profile()?;
-        api.post(&path, &[(field, text.to_owned())])?;
-        if read()?.as_str() != Some(text) {
-            return Err(CliError::Upstream(format!(
-                "Facebook {field} did not read back as expected"
-            )));
+        // A lost response can follow an applied edit. Retry only the read.
+        match api.post_once(&path, &[(field, text.to_owned())]) {
+            Err(e) if graph::is_blocked(&e) || e.is_auth() || e.exit_code() == 4 || e.reason() == Some(REFUSED) => {
+                return Err(e)
+            }
+            Ok(v) if v == false || v["success"] == false => {
+                return Err(CliError::Upstream(format!("Facebook refused the {field} edit")).because(REFUSED))
+            }
+            _ => {}
+        }
+        for attempt in 1..=CHANGE_READS {
+            match read() {
+                Ok(v) if v.as_str() == Some(text) => break,
+                Err(e) if graph::is_blocked(&e) || e.is_auth() => return Err(e),
+                _ if attempt == CHANGE_READS => {
+                    return Err(CliError::Upstream(format!(
+                        "Could not verify the Facebook {field} edit. Check {id} before retrying"
+                    )))
+                }
+                _ => std::thread::sleep(poll_interval()),
+            }
         }
     }
     let doc = json!({"id":id,"before":before,(field):text,"dry_run":dry_run,"changed":changed,"verified":!dry_run});

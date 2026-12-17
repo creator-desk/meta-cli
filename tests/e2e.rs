@@ -838,3 +838,47 @@ fn edits_preview_then_write_once_and_verify() {
         assert_eq!(env.server.sent("POST", id).len(), 1);
     }
 }
+
+#[test]
+fn edits_handle_lost_responses_stale_reads_and_caption_rules() {
+    let env = Env::new().with_apps();
+    assert_eq!(env.login(&[]).0, 0);
+    let before = env.server.requests().len();
+    assert_eq!(
+        env.json(&[
+            "posts",
+            "edit",
+            "300000000000002",
+            "--description",
+            "see https://shop.example.com/x?ref=me",
+            "--force"
+        ])
+        .0,
+        2
+    );
+    assert_eq!(env.server.requests().len(), before);
+    let args = ["page", "set", "--about", "Changed", "--force"];
+    env.server.set(|s| s.ignore_edit = true);
+    let (code, doc) = env.json(&args);
+    assert_ne!(code, 0);
+    assert!(doc.to_string().contains("Could not verify"), "{doc}");
+    env.server.set(|s| {
+        s.ignore_edit = false;
+        s.lose_edit_response = true;
+    });
+    assert_eq!(env.json(&args).1["verified"], true);
+    assert_eq!(env.server.sent("POST", PAGE).len(), 2);
+}
+
+#[test]
+fn setup_separates_missing_grants_from_unreported_ones() {
+    let env = Env::new().with_apps();
+    env.server.set(|s| s.omit_metadata = true);
+    assert_eq!(env.login(&[]).0, 0);
+    let (_, doc) = env.json(&["setup-check"]);
+    assert_eq!(doc["next_id"], "pages_manage_metadata", "{doc}");
+    let steps = doc["steps"].as_array().unwrap();
+    assert!(steps
+        .iter()
+        .any(|s| s["id"] == "threads_basic" && s["done"].is_null() && s["optional"] == true));
+}
