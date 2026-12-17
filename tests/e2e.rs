@@ -810,3 +810,31 @@ fn the_api_passthrough_uses_the_page_token() {
     assert_eq!(code, 2);
     assert!(env.server.requests().iter().all(|r| !r.path.contains("elsewhere")));
 }
+
+#[test]
+fn edits_preview_then_write_once_and_verify() {
+    let env = Env::new().with_apps();
+    assert_eq!(env.login(&[]).0, 0);
+    let before = env.server.requests().len();
+    let (code, report) = env.json(&["setup-check"]);
+    assert_eq!(code, 0);
+    assert_eq!(report["schema"], "setup-check/v1");
+    assert_eq!(env.server.requests().len(), before);
+    for (mut args, id) in [
+        (vec!["page", "set", "--about", "New intro"], PAGE),
+        (
+            vec!["posts", "edit", "300000000000002", "--description", "New description"],
+            "300000000000002",
+        ),
+    ] {
+        assert_eq!(env.json(&args).0, 6);
+        args.push("--dry-run");
+        assert_eq!(env.json(&args).1["verified"], false);
+        assert!(env.server.sent("POST", id).is_empty());
+        args.pop();
+        args.push("--force");
+        assert_eq!(env.json(&args).1["verified"], true);
+        assert_eq!(env.json(&args).1["changed"], false);
+        assert_eq!(env.server.sent("POST", id).len(), 1);
+    }
+}

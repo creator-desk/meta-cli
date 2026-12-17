@@ -83,6 +83,12 @@ const DISCLOSURES: &[&str] = &[
 
 pub fn run(ctx: &Ctx, cmd: &PostsCmd) -> Result<(), CliError> {
     match cmd {
+        PostsCmd::Edit {
+            id,
+            description,
+            dry_run,
+            force,
+        } => edit(ctx, Some(id), description, *dry_run, *force),
         PostsCmd::List(a) => list(ctx, a),
         PostsCmd::Get(a) => get(ctx, a),
         PostsCmd::Create(a) => create(ctx, a),
@@ -1749,6 +1755,59 @@ fn emit_deleted(ctx: &Ctx, v: Value) -> Result<(), CliError> {
             eprintln!("warning: {w}");
         }
     });
+    Ok(())
+}
+
+pub(super) fn edit(ctx: &Ctx, video: Option<&str>, text: &str, dry_run: bool, force: bool) -> Result<(), CliError> {
+    if ctx.platform.is_some_and(|p| p != Platform::Facebook) {
+        return Err(CliError::Usage("This edit requires Facebook".into()));
+    }
+    if let Some(id) = video {
+        check_id(id, "video")?;
+        if id.contains('_') {
+            return Err(CliError::Usage("Give the video ID".into()));
+        }
+    }
+    let field = if video.is_some() { "description" } else { "about" };
+    confirmable(ctx, dry_run || force, "edit Facebook settings")?;
+    let signed = Signed::open(ctx)?;
+    let (api, s) = signed.graph_page_api()?;
+    let id = video.unwrap_or(&s.page_id);
+    let path = format!("/{id}");
+    let read = || {
+        let obj = if video.is_some() {
+            ours(&api, &s.page_id, id)?
+        } else {
+            api.get(&path, &[("fields", "id,about".into())])?
+        };
+        if obj["id"].as_str() != Some(id) {
+            return Err(CliError::Upstream("Unexpected Facebook object".into()));
+        }
+        Ok(obj[field].clone())
+    };
+    let before = read()?;
+    let changed = before.as_str() != Some(text);
+    if changed && !dry_run {
+        confirm::gate(
+            &ctx.common,
+            force,
+            &format!("Replace Facebook {field} for {id} on Page {}", s.page_id),
+        )?;
+        ctx.check_profile()?;
+        api.post(&path, &[(field, text.to_owned())])?;
+        if read()?.as_str() != Some(text) {
+            return Err(CliError::Upstream(format!(
+                "Facebook {field} did not read back as expected"
+            )));
+        }
+    }
+    let doc = json!({"id":id,"before":before,(field):text,"dry_run":dry_run,"changed":changed,"verified":!dry_run});
+    output::emit(
+        ctx.json(),
+        if video.is_some() { "post-update" } else { "page-update" },
+        doc,
+        |v| output::kv(v, 0),
+    );
     Ok(())
 }
 

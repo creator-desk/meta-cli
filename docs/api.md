@@ -375,3 +375,9 @@ when the query has `code` or `error`. A change to the script changes its
 hash: recompute it (`openssl dgst -sha256 -binary | base64` over the exact
 text between the tags) or the browser refuses to run it.
 `tests/cli_surface.rs` checks that the page forwards to the default port.
+
+## Facebook edits
+
+Read the video owner before posting description to the video ID.
+Post about to the signed-in Page ID with pages_manage_metadata.
+Read the edited field back from the same object before reporting success.

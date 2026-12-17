@@ -124,6 +124,8 @@ fn decode(s: &str) -> String {
 /// What the stand-in remembers, and the faults a test turns on.
 #[derive(Default)]
 pub struct State {
+    about: Option<String>,
+    description: Option<String>,
     pub requests: Vec<Req>,
     pub container_polls: usize,
     pub video_polls: usize,
@@ -631,7 +633,16 @@ fn graph(req: &Req, st: &mut State, rest: &str) -> (u16, Value) {
         };
     }
     match (req.method.as_str(), rest) {
+        ("POST", r) if r == page => {
+            st.about = req.form("about");
+            (200, json!({"success":true}))
+        }
+        ("GET", r) if r == page && fields == "id,about" => (200, json!({"id":PAGE,"about":st.about})),
         ("GET", r) if r == page => (200, fixture("graph/page.json")),
+        ("POST", "/300000000000002") if req.form("description").is_some() => {
+            st.description = req.form("description");
+            (200, json!({"success":true}))
+        }
         ("GET", r) if r == format!("{page}/posts") => (200, fixture("graph/fb-posts.json")),
         ("POST", r) if r == format!("{page}/video_reels") => match req.form("upload_phase").as_deref() {
             Some("start") => (200, fixture("graph/fb-reel-start.json")),
@@ -695,6 +706,9 @@ fn graph(req: &Req, st: &mut State, rest: &str) -> (u16, Value) {
                 }
                 None => fixture("graph/fb-video.json"),
             };
+            if let Some(desc) = &st.description {
+                v["description"] = desc.clone().into();
+            }
             if let Some(from) = &st.video_from {
                 v["from"]["id"] = from.clone().into();
             }

@@ -26,6 +26,10 @@ pub const FACEBOOK_SCOPES: &[Scope] = &[
         for_what: "read the comments people leave on the Page's posts",
     },
     Scope {
+        name: "pages_manage_metadata",
+        for_what: "update the Facebook Page intro",
+    },
+    Scope {
         name: "pages_manage_posts",
         for_what: "post Reels and videos to the Page, and move or delete its posts",
     },
