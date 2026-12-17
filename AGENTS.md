@@ -32,6 +32,7 @@ piekstra-cli/1 and emits the `social/v1` profile's DTOs (docs/contract.md).
 | `src/dto.rs` | social/v1's types and answered rule from `pk-cli-social`, and meta's hidden-comment rule over it |
 | `src/store.rs` | The vault entries: the one seam that knows where secrets live |
 | `src/app.rs` | The permissions and the owner's steps (`registration`) |
+| `src/commands/check.rs` | Offline setup evidence and next step |
 | `src/config.rs` | Non-secret settings |
 | `docs/callback.html` | The https redirect page that forwards a sign-in's answer to the local listener (GitHub Pages) |
 | `docs/api.md` | Every endpoint, how it answers, and the traps |

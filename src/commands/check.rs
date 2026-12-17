@@ -1,7 +1,7 @@
 //! Local setup evidence only. Never refresh a sign-in or contact a provider.
 use super::Ctx;
 use pk_cli_core::{output, CliError};
-use serde_json::{json, Value};
+use serde::Serialize;
 
 pub fn run(ctx: &Ctx) -> Result<(), CliError> {
     let cfg = ctx.config()?;
@@ -9,17 +9,17 @@ pub fn run(ctx: &Ctx) -> Result<(), CliError> {
     let fb = store.facebook()?;
     let th = store.threads()?;
     let mut steps = vec![
-        (
+        Step::new(
             "facebook_app",
             Some(cfg.app_id.is_some() && store.has(crate::store::APP_SECRET)?),
             "Configure the Facebook app and secret",
         ),
-        (
+        Step::new(
             "page",
             Some(fb.as_ref().is_some_and(|s| Some(&s.page_id) == cfg.page_id.as_ref())),
             "Run auth login --only facebook and select the Page",
         ),
-        (
+        Step::new(
             "instagram",
             fb.as_ref()
                 .map(|s| s.ig_user_id.is_some() && s.ig_user_id == cfg.ig_user_id),
@@ -27,74 +27,106 @@ pub fn run(ctx: &Ctx) -> Result<(), CliError> {
         ),
     ];
     for scope in crate::app::FACEBOOK_SCOPES {
-        steps.push((
+        steps.push(Step::new(
             scope.name,
             fb.as_ref().map(|s| s.scopes.iter().any(|v| v == scope.name)),
             "Enable this permission and repeat auth login --only facebook",
         ));
     }
     steps.extend([
-        (
+        Step::new(
             "threads_app",
             Some(cfg.threads_app_id.is_some() && store.has(crate::store::THREADS_APP_SECRET)?),
             "Configure the Threads app and secret",
         ),
-        (
+        Step::new(
             "threads_tester",
-            th.as_ref().map(|_| true),
+            None,
             "Check and accept the Threads tester invitation if required",
         ),
-        ("threads", Some(th.is_some()), "Run auth login --only threads"),
-        (
+        Step::new("threads", Some(th.is_some()), "Run auth login --only threads"),
+        Step::new(
             "hosting",
             Some(cfg.r2.is_some() && store.has(crate::store::R2)?),
             "Configure R2 or supply a hosted video URL",
         ),
     ]);
     for scope in crate::app::THREADS_SCOPES {
-        steps.push((
+        steps.push(Step::new(
             scope.name,
             th.as_ref().map(|s| s.scopes.iter().any(|v| v == scope.name)),
             "Enable this permission and repeat auth login --only threads",
         ));
     }
-    let doc = document(&steps);
-    output::emit(ctx.json(), "setup-check", doc, |v| {
-        for step in v["steps"].as_array().into_iter().flatten() {
-            let state = match step["done"].as_bool() {
+    emit(ctx, Report { steps })
+}
+
+#[derive(Serialize)]
+struct Step {
+    id: &'static str,
+    done: Option<bool>,
+    action: &'static str,
+    optional: bool,
+}
+
+impl Step {
+    fn new(id: &'static str, done: Option<bool>, action: &'static str) -> Self {
+        Self {
+            id,
+            done,
+            action,
+            optional: matches!(id, "threads_tester" | "hosting"),
+        }
+    }
+}
+
+struct Report {
+    steps: Vec<Step>,
+}
+
+impl Report {
+    fn next(&self) -> Option<&Step> {
+        self.steps.iter().find(|s| !s.optional && s.done != Some(true))
+    }
+    fn document(&self) -> serde_json::Value {
+        let next = self.next();
+        serde_json::json!({"platform":"meta","steps":self.steps,"next":next.map(|s|s.action),"next_id":next.map(|s|s.id)})
+    }
+}
+
+fn emit(ctx: &Ctx, report: Report) -> Result<(), CliError> {
+    output::emit(ctx.json(), "setup-check", report.document(), |_| {
+        for step in &report.steps {
+            let state = match step.done {
                 Some(true) => "done",
                 Some(false) => "missing",
                 None => "unknown",
             };
-            println!("{state}  {}", step["id"].as_str().unwrap_or_default());
+            let note = if step.optional { " (optional)" } else { "" };
+            println!("{state}  {}{note}", step.id);
+            if step.optional && step.done != Some(true) {
+                println!("  {}", step.action);
+            }
         }
-        if let Some(next) = v["next"].as_str() {
-            println!("Next: {next}");
+        if let Some(next) = report.next() {
+            println!("Next ({}): {}", next.id, next.action);
         }
     });
     Ok(())
 }
 
-fn document(steps: &[(&str, Option<bool>, &str)]) -> Value {
-    let steps: Vec<_> = steps
-        .iter()
-        .map(|(id, done, action)| json!({"id":id,"done":done,"action":action}))
-        .collect();
-    let next = steps
-        .iter()
-        .find(|step| step["done"] != true)
-        .map(|step| &step["action"]);
-    json!({"schema":"setup-check/v1","platform":"meta","steps":steps,"next":next})
-}
-
-#[test]
-fn first_unverified_step_is_next() {
-    let doc = document(&[
-        ("app", Some(true), "configure"),
-        ("tester", None, "check invitation"),
-        ("login", Some(false), "sign in"),
-    ]);
-    assert_eq!(doc["next"], "check invitation");
-    assert!(doc["steps"][1]["done"].is_null());
-    assert!(document(&[("app", Some(true), "configure")])["next"].is_null());
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn next_skips_optional_steps() {
+        let mut manual = Step::new("manual", None, "check invitation");
+        manual.optional = true;
+        let mut report = Report {
+            steps: vec![manual, Step::new("login", Some(false), "sign in")],
+        };
+        assert_eq!(report.document()["next_id"], "login");
+        report.steps[1].done = Some(true);
+        assert!(report.document()["next"].is_null());
+    }
 }
