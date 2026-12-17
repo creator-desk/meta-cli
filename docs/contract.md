@@ -283,8 +283,7 @@ answer as it does the error, by making no more calls.
 `setup-check/v1` has platform `meta` and an ordered steps array. Each step
 has string id and action, boolean optional and boolean or null done. Null
 means unknown. The strings next_id and next identify the first unfinished
-required step and its action. Both are null when none remains. Tester status
-and grants absent from a Threads response need manual checks. This report
+required step and its action. Both are null when none remains. Threads tester status and grants without saved scope evidence are unknown and optional. A grant absent from a nonempty scope list is required and has done false. This report
 uses saved evidence only.
 
 `post-update/v1` and `page-update/v1` carry string id, string or null before,

@@ -16,7 +16,10 @@ pub fn run(ctx: &Ctx) -> Result<(), CliError> {
         ),
         Step::new(
             "page",
-            Some(fb.as_ref().is_some_and(|s| Some(&s.page_id) == cfg.page_id.as_ref())),
+            Some(
+                fb.as_ref()
+                    .is_some_and(|s| Some(&s.page_id) == cfg.page_id.as_ref() && s.ig_user_id == cfg.ig_user_id),
+            ),
             "Run auth login --only facebook and select the Page",
         ),
         Step::new(

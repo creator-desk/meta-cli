@@ -126,6 +126,8 @@ fn decode(s: &str) -> String {
 pub struct State {
     pub omit_metadata: bool,
     pub ignore_edit: bool,
+    pub limit_edit: bool,
+    pub limit_verification: bool,
     pub lose_edit_response: bool,
     about: Option<String>,
     description: Option<String>,
@@ -646,6 +648,9 @@ fn graph(req: &Req, st: &mut State, rest: &str) -> (u16, Value) {
     }
     match (req.method.as_str(), rest) {
         ("POST", r) if r == page => {
+            if st.limit_edit {
+                return (429, json!({"error":{"code":4,"message":"Slow down"}}));
+            }
             if !st.ignore_edit {
                 st.about = req.form("about");
             }
@@ -653,6 +658,9 @@ fn graph(req: &Req, st: &mut State, rest: &str) -> (u16, Value) {
                 return (502, json!({}));
             }
             (200, json!({"success":true}))
+        }
+        ("GET", r) if r == page && fields == "id,about" && st.limit_verification && st.about.is_some() => {
+            (429, json!({"error":{"code":4,"message":"Slow down"}}))
         }
         ("GET", r) if r == page && fields == "id,about" => (200, json!({"id":PAGE,"about":st.about})),
         ("GET", r) if r == page => (200, fixture("graph/page.json")),

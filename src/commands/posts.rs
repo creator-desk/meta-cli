@@ -1775,9 +1775,9 @@ pub(super) fn edit(ctx: &Ctx, video: Option<&str>, text: &str, dry_run: bool, fo
     let (api, s) = signed.graph_page_api()?;
     let id = video.unwrap_or(&s.page_id);
     let path = format!("/{id}");
-    let read = || {
+    let read = |api: &Api<'_, BlockingTransport>| {
         let obj = if video.is_some() {
-            ours(&api, &s.page_id, id)?
+            ours(api, &s.page_id, id)?
         } else {
             api.get(&path, &[("fields", "id,about".into())])?
         };
@@ -1786,29 +1786,36 @@ pub(super) fn edit(ctx: &Ctx, video: Option<&str>, text: &str, dry_run: bool, fo
         }
         Ok(obj[field].clone())
     };
-    let before = read()?;
+    let before = read(&api)?;
     let changed = before.as_str() != Some(text);
     if changed && !dry_run {
         confirm::gate(
             &ctx.common,
             force,
-            &format!("Replace Facebook {field} for {id} on Page {}", s.page_id),
+            &format!("Replace Facebook {field} for {id} on Page {} with {text:?}", s.page_id),
         )?;
-        ctx.check_profile()?;
+        let current = Signed::open(ctx)?;
+        let (api, account) = current.graph_page_api()?;
+        if account.page_id != s.page_id || account.ig_user_id != s.ig_user_id {
+            return Err(
+                CliError::Auth("The selected account changed before confirmation".into())
+                    .because(Reason::AccountMismatch),
+            );
+        }
         // A lost response can follow an applied edit. Retry only the read.
         match api.post_once(&path, &[(field, text.to_owned())]) {
-            Err(e) if graph::is_blocked(&e) || e.is_auth() || e.exit_code() == 4 || e.reason() == Some(REFUSED) => {
-                return Err(e)
-            }
+            Err(e) if e.exit_code() != 5 || e.reason().is_some() || e.remedy().is_some() => return Err(e),
             Ok(v) if v == false || v["success"] == false => {
                 return Err(CliError::Upstream(format!("Facebook refused the {field} edit")).because(REFUSED))
             }
             _ => {}
         }
         for attempt in 1..=CHANGE_READS {
-            match read() {
+            match read(&api) {
                 Ok(v) if v.as_str() == Some(text) => break,
-                Err(e) if graph::is_blocked(&e) || e.is_auth() => return Err(e),
+                Err(e) => {
+                    return Err(e.with_note(format!("The {field} edit is unverified. Check {id} before retrying")))
+                }
                 _ if attempt == CHANGE_READS => {
                     return Err(CliError::Upstream(format!(
                         "Could not verify the Facebook {field} edit. Check {id} before retrying"

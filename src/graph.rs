@@ -342,7 +342,7 @@ pub fn error_from(which: Which, status: u16, v: &Value) -> CliError {
         10 | 200..=299 => CliError::Auth(what).because(Reason::Forbidden).with_remedy(format!(
             "{login} and allow every permission it asks for (`{BIN} registration` lists them)"
         )),
-        c if is_rate_limit(c) => CliError::Upstream(what)
+        c if is_rate_limit(c) || status == 429 => CliError::Upstream(what)
             .because(RATE_LIMITED)
             .with_remedy("wait and try again; Meta's limits reset within an hour"),
         // "Unsupported get request": no such object, or not one this token reaches.

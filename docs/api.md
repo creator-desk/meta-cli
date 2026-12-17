@@ -50,7 +50,7 @@ read of several platforms or posts makes no further call.
 
 An answer of HTTP 500, 502, 503 or 504 is tried up to three times in all,
 and a 429 or a rate-limit code only when Meta marks it `is_transient` or
-sends `Retry-After`.
+sends `Retry-After`. Facebook video description and Page intro edits send the POST once. After an ambiguous response, meta reads the object up to three times. Polling stops on a read error.
 
 ## Facebook Login
 

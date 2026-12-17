@@ -882,3 +882,41 @@ fn setup_separates_missing_grants_from_unreported_ones() {
         .iter()
         .any(|s| s["id"] == "threads_basic" && s["done"].is_null() && s["optional"] == true));
 }
+
+#[test]
+fn a_limit_ends_an_edit_without_extra_reads() {
+    for during_write in [true, false] {
+        let env = Env::new().with_apps();
+        assert_eq!(env.login(&[]).0, 0);
+        env.server.set(|s| {
+            s.limit_edit = during_write;
+            s.limit_verification = !during_write;
+        });
+        let before = env.server.sent("GET", PAGE).len();
+        let (code, doc) = env.json(&["page", "set", "--about", "Updated", "--force"]);
+        assert_eq!(code, 5, "{doc}");
+        assert_eq!(doc["error"]["reason"], "rate_limited", "{doc}");
+        assert!(doc["error"]["remedy"].is_string());
+        assert_eq!(env.server.sent("POST", PAGE).len(), 1);
+        assert_eq!(
+            env.server.sent("GET", PAGE).len() - before,
+            if during_write { 1 } else { 2 }
+        );
+    }
+}
+
+#[test]
+fn a_changed_instagram_identity_requires_sign_in_before_page_edits() {
+    let env = Env::signed_in();
+    let path = env.config_path();
+    let mut cfg: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    cfg["profiles"][support::PROFILE]["ig_user_id"] = "999999999999999".into();
+    std::fs::write(path, cfg.to_string()).unwrap();
+    let before = env.server.requests().len();
+    assert_eq!(env.json(&["setup-check"]).1["next_id"], "page");
+    assert_eq!(
+        env.json(&["page", "set", "--about", "Changed", "--force"]).1["error"]["reason"],
+        "account_mismatch"
+    );
+    assert_eq!(env.server.requests().len(), before);
+}
