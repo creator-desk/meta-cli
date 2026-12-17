@@ -119,6 +119,23 @@ impl<'a, T: Transport> Api<'a, T> {
                 }
                 return Ok(resp);
             }
+            // A single-attempt edit can only retry the read, after the server's wait.
+            if limit == 1 && resp.status >= 500 {
+                let error = api_error(self.which, &resp);
+                if error.reason().is_none() {
+                    if let Some(wait) = resp.retry_after(now() as i64) {
+                        if wait > MAX_WAIT {
+                            return Err(error.with_note("The edit is unverified").with_remedy(format!(
+                                "Wait {}s, then inspect the object before repeating the edit",
+                                wait.as_secs()
+                            )));
+                        }
+                        (self.sleep)(wait);
+                        return Err(CliError::Upstream("Verify the edit after the server delay".into()));
+                    }
+                }
+                return Err(error);
+            }
             if attempt < limit && transient(&resp) {
                 let wait = resp
                     .retry_after(now() as i64)

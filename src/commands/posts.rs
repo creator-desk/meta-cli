@@ -1813,6 +1813,7 @@ pub(super) fn edit(ctx: &Ctx, video: Option<&str>, text: &str, dry_run: bool, fo
         for attempt in 1..=CHANGE_READS {
             match read(&api) {
                 Ok(v) if v.as_str() == Some(text) => break,
+                Err(e) if graph::is_blocked(&e)=>return Err(e.with_note(format!("The {field} edit is unverified. Make no API calls until the owner clears the block. Only then check {id}"))),
                 Err(e) => {
                     return Err(e.with_note(format!("The {field} edit is unverified. Check {id} before retrying")))
                 }
@@ -1830,7 +1831,15 @@ pub(super) fn edit(ctx: &Ctx, video: Option<&str>, text: &str, dry_run: bool, fo
         ctx.json(),
         if video.is_some() { "post-update" } else { "page-update" },
         doc,
-        |v| output::kv(v, 0),
+        |v| {
+            let mut shown = v.clone();
+            for key in ["before", field] {
+                if let Some(value) = v[key].as_str() {
+                    shown[key] = format!("{value:?}").into();
+                }
+            }
+            output::kv(&shown, 0);
+        },
     );
     Ok(())
 }

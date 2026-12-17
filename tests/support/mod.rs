@@ -127,6 +127,8 @@ pub struct State {
     pub omit_metadata: bool,
     pub ignore_edit: bool,
     pub limit_edit: bool,
+    pub delayed_edit: Option<u32>,
+    pub block_verification: bool,
     pub limit_verification: bool,
     pub lose_edit_response: bool,
     about: Option<String>,
@@ -506,9 +508,13 @@ fn handle(mut stream: TcpStream, state: &Arc<Mutex<State>>) {
         st.requests.push(req.clone());
         route(&req, &mut st)
     };
+    let extra = body["test_wait"]
+        .as_u64()
+        .map(|n| format!("Retry-After: {n}\r\n"))
+        .unwrap_or_default();
     let body = body.to_string();
     let out = format!(
-        "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        "HTTP/1.1 {status} X\r\n{extra}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     );
     let _ = stream.write_all(out.as_bytes());
@@ -654,10 +660,16 @@ fn graph(req: &Req, st: &mut State, rest: &str) -> (u16, Value) {
             if !st.ignore_edit {
                 st.about = req.form("about");
             }
+            if let Some(wait) = st.delayed_edit {
+                return (503, json!({"test_wait":wait}));
+            }
             if st.lose_edit_response {
                 return (502, json!({}));
             }
             (200, json!({"success":true}))
+        }
+        ("GET", r) if r == page && st.block_verification && st.about.is_some() => {
+            (400, fixture("graph/error-access-blocked.json"))
         }
         ("GET", r) if r == page && fields == "id,about" && st.limit_verification && st.about.is_some() => {
             (429, json!({"error":{"code":4,"message":"Slow down"}}))

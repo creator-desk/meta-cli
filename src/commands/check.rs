@@ -20,7 +20,7 @@ pub fn run(ctx: &Ctx) -> Result<(), CliError> {
                 fb.as_ref()
                     .is_some_and(|s| Some(&s.page_id) == cfg.page_id.as_ref() && s.ig_user_id == cfg.ig_user_id),
             ),
-            "Run auth login --only facebook and select the Page",
+            format!("Run {} auth login --only facebook and select the Page", crate::CMD),
         ),
         Step::new(
             "instagram",
@@ -33,7 +33,10 @@ pub fn run(ctx: &Ctx) -> Result<(), CliError> {
         steps.push(Step::new(
             scope.name,
             fb.as_ref().map(|s| s.scopes.iter().any(|v| v == scope.name)),
-            "Enable this permission and repeat auth login --only facebook",
+            format!(
+                "Enable this permission and repeat {} auth login --only facebook",
+                crate::CMD
+            ),
         ));
     }
     steps.extend([
@@ -52,7 +55,7 @@ pub fn run(ctx: &Ctx) -> Result<(), CliError> {
             Some(th.as_ref().is_some_and(|s| {
                 Some(&s.user_id) == cfg.threads_user_id.as_ref() && s.expires_at.is_none_or(|at| at > crate::now())
             })),
-            "Run auth login --only threads",
+            format!("Run {} auth login --only threads", crate::CMD),
         ),
         Step::new(
             "hosting",
@@ -69,9 +72,12 @@ pub fn run(ctx: &Ctx) -> Result<(), CliError> {
             scope.name,
             grant,
             if grant.is_none() {
-                "Check this permission in the Threads app dashboard"
+                "Check this permission in the Threads app dashboard".to_string()
             } else {
-                "Enable this permission and repeat auth login --only threads"
+                format!(
+                    "Enable this permission and repeat {} auth login --only threads",
+                    crate::CMD
+                )
             },
         );
         step.optional = grant.is_none();
@@ -84,16 +90,16 @@ pub fn run(ctx: &Ctx) -> Result<(), CliError> {
 struct Step {
     id: &'static str,
     done: Option<bool>,
-    action: &'static str,
+    action: String,
     optional: bool,
 }
 
 impl Step {
-    fn new(id: &'static str, done: Option<bool>, action: &'static str) -> Self {
+    fn new(id: &'static str, done: Option<bool>, action: impl Into<String>) -> Self {
         Self {
             id,
             done,
-            action,
+            action: action.into(),
             optional: matches!(id, "threads_tester" | "hosting"),
         }
     }
@@ -109,7 +115,7 @@ impl Report {
     }
     fn document(&self) -> serde_json::Value {
         let next = self.next();
-        serde_json::json!({"platform":"meta","steps":self.steps,"next":next.map(|s|s.action),"next_id":next.map(|s|s.id)})
+        serde_json::json!({"platform":"meta","steps":self.steps,"next":next.map(|s|&s.action),"next_id":next.map(|s|s.id)})
     }
 }
 

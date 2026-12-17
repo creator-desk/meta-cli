@@ -877,6 +877,7 @@ fn setup_separates_missing_grants_from_unreported_ones() {
     assert_eq!(env.login(&[]).0, 0);
     let (_, doc) = env.json(&["setup-check"]);
     assert_eq!(doc["next_id"], "pages_manage_metadata", "{doc}");
+    assert!(doc["next"].as_str().unwrap().contains("meta --profile work auth login"));
     let steps = doc["steps"].as_array().unwrap();
     assert!(steps
         .iter()
@@ -919,4 +920,38 @@ fn a_changed_instagram_identity_requires_sign_in_before_page_edits() {
         "account_mismatch"
     );
     assert_eq!(env.server.requests().len(), before);
+}
+
+#[test]
+fn verification_honors_server_delays_and_account_blocks() {
+    for wait in [Some(0), Some(60), None] {
+        let env = Env::signed_in();
+        env.server.set(|s| {
+            s.delayed_edit = wait;
+            s.block_verification = wait.is_none();
+        });
+        let before = env.server.sent("GET", PAGE).len();
+        let (code, doc) = env.json(&["page", "set", "--about", "New", "--force"]);
+        assert_eq!(env.server.sent("POST", PAGE).len(), 1);
+        let reads = env.server.sent("GET", PAGE).len() - before;
+        match wait {
+            Some(0) => {
+                assert_eq!(doc["verified"], true, "{doc}");
+                assert_eq!(reads, 2);
+            }
+            Some(_) => {
+                assert_eq!(code, 5, "{doc}");
+                assert_eq!(reads, 1);
+                assert!(
+                    doc.to_string().contains("unverified") && doc.to_string().contains("60s"),
+                    "{doc}"
+                );
+            }
+            None => {
+                assert_eq!(doc["error"]["reason"], "access_blocked", "{doc}");
+                assert_eq!(reads, 2);
+                assert!(doc.to_string().contains("until the owner clears"));
+            }
+        }
+    }
 }
