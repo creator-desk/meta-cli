@@ -18,7 +18,7 @@ piekstra-cli/1 and emits the `social/v1` profile's DTOs (docs/contract.md).
 | `src/commands/record.rs` | A secret stored and what the config records of it, together or not at all |
 | `src/commands/auth.rs` | `auth *`: both sign-ins, status, logout, the apps' ids and secrets, the vault key |
 | `src/commands/sources.rs` | `Signed`: the stored sign-ins as API clients, the Threads token's renewal under the lock |
-| `src/commands/posts.rs` | `posts list\|get\|create\|publish\|reschedule\|delete`: the plan and its checks, each platform's publishing flow, the read-back, a Facebook post's new time and its deletion |
+| `src/commands/posts.rs` | `posts list\|get\|create\|publish\|reschedule\|delete\|edit`, `page set`: ownership checks and read-back for video descriptions and Page intros, the plan and its checks, each platform's publishing flow, the read-back, a Facebook post's new time and its deletion |
 | `src/commands/comments.rs` | `comments list\|unanswered\|reply`: threads, the answered rule, the reply and its read-back |
 | `src/commands/setup.rs` | `registration`, `accounts list`, `info` |
 | `src/commands/hosting.rs` | `hosting set-r2\|status\|unset`: the R2 bucket in the config, its token in the vault |
@@ -32,6 +32,7 @@ piekstra-cli/1 and emits the `social/v1` profile's DTOs (docs/contract.md).
 | `src/dto.rs` | social/v1's types and answered rule from `pk-cli-social`, and meta's hidden-comment rule over it |
 | `src/store.rs` | The vault entries: the one seam that knows where secrets live |
 | `src/app.rs` | The permissions and the owner's steps (`registration`) |
+| `src/commands/check.rs` | Offline setup evidence and next step |
 | `src/config.rs` | Non-secret settings |
 | `docs/callback.html` | The https redirect page that forwards a sign-in's answer to the local listener (GitHub Pages) |
 | `docs/api.md` | Every endpoint, how it answers, and the traps |

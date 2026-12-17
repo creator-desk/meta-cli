@@ -133,7 +133,7 @@ address and permission list.
    keeps the Threads app id apart anyway.
 5. **Page and Instagram permissions**: `pages_show_list`,
    `pages_read_engagement`, `pages_read_user_content`, `pages_manage_posts`,
-   `pages_manage_engagement`, `read_insights`, `business_management`,
+   `pages_manage_metadata`, `pages_manage_engagement`, `read_insights`, `business_management`,
    `instagram_basic`, `instagram_content_publish`,
    `instagram_manage_comments`, `instagram_manage_insights`.
 6. **Threads permissions**: `threads_basic`, `threads_content_publish`,
@@ -383,3 +383,15 @@ and the traps.
 
 Copyright (C) 2026 Caleb Piekstra. Licensed under the GNU Affero General
 Public License, version 3 only (AGPL-3.0-only); see LICENSE.
+
+## Check setup
+
+Run `meta --profile <NAME> setup-check --json` for a read-only
+`setup-check/v1` report. Each step has an id, a done flag (null means unknown), an optional flag and an action. The first unfinished required step supplies `next_id` and `next`. Saved sign-in evidence
+does not prove current access. No provider request is made.
+
+Preview Facebook edits with `meta --profile <NAME> posts edit <VIDEO_ID>
+--description "New text" --dry-run` or `meta --profile <NAME> page set
+--about "New intro" --dry-run`. Omit `--dry-run` to apply. Confirm in an interactive terminal.
+With `--json` or without a terminal, pass `--force` to apply. Grant pages_manage_metadata for the
+Page intro and pages_manage_posts for videos. Sign in again after adding grants.

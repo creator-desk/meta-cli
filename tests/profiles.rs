@@ -11,6 +11,9 @@ use support::{Env, PROFILE};
 /// Every command that touches an account, with arguments that would
 /// otherwise get past clap.
 const ACCOUNT_COMMANDS: &[&[&str]] = &[
+    &["setup-check"],
+    &["page", "set", "--about", "sample", "--dry-run"],
+    &["posts", "edit", "123", "--description", "sample", "--dry-run"],
     &["auth", "login"],
     &["auth", "status"],
     &["auth", "logout"],

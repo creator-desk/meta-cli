@@ -34,7 +34,8 @@ pub struct Cli {
 
     /// The platform a command acts on: instagram (ig), facebook (fb) or
     /// threads. `posts list` and `comments unanswered` cover every signed-in
-    /// platform without it; the other post and comment commands need it.
+    /// platform without it. `posts edit` uses Facebook and accepts only facebook
+    /// when specified. Other post and comment commands need a platform.
     #[arg(short = 'p', long, global = true, value_name = "PLATFORM", env = "META_PLATFORM")]
     pub platform: Option<Platform>,
 
@@ -43,7 +44,25 @@ pub struct Cli {
 }
 
 #[derive(Subcommand, Debug)]
+pub enum PageCmd {
+    /// Replace the signed-in Facebook Page intro.
+    Set {
+        #[arg(long)]
+        about: String,
+        #[arg(long)]
+        dry_run: bool,
+        #[arg(long)]
+        force: bool,
+    },
+}
+
+#[derive(Subcommand, Debug)]
 pub enum Command {
+    /// Check saved setup steps and show the next action without contacting the provider.
+    SetupCheck,
+    /// Manage the signed-in Facebook Page.
+    #[command(subcommand)]
+    Page(PageCmd),
     /// Sign in to Facebook (the Page and its Instagram account) and to
     /// Threads, store the app's secrets, and the stored sign-ins.
     #[command(subcommand)]
@@ -178,6 +197,16 @@ pub enum AccountsCmd {
 
 #[derive(Subcommand, Debug)]
 pub enum PostsCmd {
+    /// Replace the description of a Facebook Reel by video ID.
+    Edit {
+        id: String,
+        #[arg(long, alias = "caption")]
+        description: String,
+        #[arg(long)]
+        dry_run: bool,
+        #[arg(long)]
+        force: bool,
+    },
     /// Our posts, newest first, with their views, likes, comments and shares
     /// (post-list/v1). Every signed-in platform without --platform.
     #[command(visible_alias = "ls")]

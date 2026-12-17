@@ -124,6 +124,15 @@ fn decode(s: &str) -> String {
 /// What the stand-in remembers, and the faults a test turns on.
 #[derive(Default)]
 pub struct State {
+    pub omit_metadata: bool,
+    pub ignore_edit: bool,
+    pub limit_edit: bool,
+    pub delayed_edit: Option<u32>,
+    pub block_verification: bool,
+    pub limit_verification: bool,
+    pub lose_edit_response: bool,
+    about: Option<String>,
+    description: Option<String>,
     pub requests: Vec<Req>,
     pub container_polls: usize,
     pub video_polls: usize,
@@ -499,9 +508,13 @@ fn handle(mut stream: TcpStream, state: &Arc<Mutex<State>>) {
         st.requests.push(req.clone());
         route(&req, &mut st)
     };
+    let extra = body["test_wait"]
+        .as_u64()
+        .map(|n| format!("Retry-After: {n}\r\n"))
+        .unwrap_or_default();
     let body = body.to_string();
     let out = format!(
-        "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        "HTTP/1.1 {status} X\r\n{extra}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     );
     let _ = stream.write_all(out.as_bytes());
@@ -576,7 +589,16 @@ fn graph(req: &Req, st: &mut State, rest: &str) -> (u16, Value) {
             return (400, fixture("graph/error-expired-token.json"));
         }
         return match rest {
-            "/me/permissions" => (200, fixture("graph/permissions.json")),
+            "/me/permissions" => {
+                let mut permissions = fixture("graph/permissions.json");
+                if st.omit_metadata {
+                    permissions["data"]
+                        .as_array_mut()
+                        .unwrap()
+                        .retain(|p| p["permission"] != "pages_manage_metadata");
+                }
+                (200, permissions)
+            }
             "/me/accounts" => (200, fixture("graph/accounts.json")),
             _ => not_found(),
         };
@@ -631,7 +653,33 @@ fn graph(req: &Req, st: &mut State, rest: &str) -> (u16, Value) {
         };
     }
     match (req.method.as_str(), rest) {
+        ("POST", r) if r == page => {
+            if st.limit_edit {
+                return (429, json!({"error":{"code":4,"message":"Slow down"}}));
+            }
+            if !st.ignore_edit {
+                st.about = req.form("about");
+            }
+            if let Some(wait) = st.delayed_edit {
+                return (503, json!({"test_wait":wait}));
+            }
+            if st.lose_edit_response {
+                return (502, json!({}));
+            }
+            (200, json!({"success":true}))
+        }
+        ("GET", r) if r == page && st.block_verification && st.about.is_some() => {
+            (400, fixture("graph/error-access-blocked.json"))
+        }
+        ("GET", r) if r == page && fields == "id,about" && st.limit_verification && st.about.is_some() => {
+            (429, json!({"error":{"code":4,"message":"Slow down"}}))
+        }
+        ("GET", r) if r == page && fields == "id,about" => (200, json!({"id":PAGE,"about":st.about})),
         ("GET", r) if r == page => (200, fixture("graph/page.json")),
+        ("POST", "/300000000000002") if req.form("description").is_some() => {
+            st.description = req.form("description");
+            (200, json!({"success":true}))
+        }
         ("GET", r) if r == format!("{page}/posts") => (200, fixture("graph/fb-posts.json")),
         ("POST", r) if r == format!("{page}/video_reels") => match req.form("upload_phase").as_deref() {
             Some("start") => (200, fixture("graph/fb-reel-start.json")),
@@ -695,6 +743,9 @@ fn graph(req: &Req, st: &mut State, rest: &str) -> (u16, Value) {
                 }
                 None => fixture("graph/fb-video.json"),
             };
+            if let Some(desc) = &st.description {
+                v["description"] = desc.clone().into();
+            }
             if let Some(from) = &st.video_from {
                 v["from"]["id"] = from.clone().into();
             }

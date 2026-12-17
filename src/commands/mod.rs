@@ -2,6 +2,7 @@
 
 pub mod api;
 pub mod auth;
+pub mod check;
 pub mod comments;
 pub mod config;
 pub mod hosting;
@@ -49,6 +50,10 @@ pub fn run(cli: &Cli) -> Result<(), CliError> {
         Command::Profiles(cmd) => profiles::run(&ctx, cmd),
         Command::Registration => setup::registration(&ctx),
         Command::Accounts(AccountsCmd::List) => setup::accounts(&ctx),
+        Command::Page(crate::cli::PageCmd::Set { about, dry_run, force }) => {
+            posts::edit(&ctx, None, about, *dry_run, *force)
+        }
+        Command::SetupCheck => check::run(&ctx),
         Command::Posts(cmd) => posts::run(&ctx, cmd),
         Command::Comments(cmd) => comments::run(&ctx, cmd),
         Command::Api(a) => api::run(&ctx, a),
@@ -89,6 +94,8 @@ pub fn needs_profile(cli: &Cli) -> Need {
     match &cli.command {
         Command::Auth(_)
         | Command::Accounts(_)
+        | Command::Page(_)
+        | Command::SetupCheck
         | Command::Posts(_)
         | Command::Comments(_)
         | Command::Api(_)

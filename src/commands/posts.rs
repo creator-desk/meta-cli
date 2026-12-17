@@ -83,6 +83,12 @@ const DISCLOSURES: &[&str] = &[
 
 pub fn run(ctx: &Ctx, cmd: &PostsCmd) -> Result<(), CliError> {
     match cmd {
+        PostsCmd::Edit {
+            id,
+            description,
+            dry_run,
+            force,
+        } => edit(ctx, Some(id), description, *dry_run, *force),
         PostsCmd::List(a) => list(ctx, a),
         PostsCmd::Get(a) => get(ctx, a),
         PostsCmd::Create(a) => create(ctx, a),
@@ -1749,6 +1755,92 @@ fn emit_deleted(ctx: &Ctx, v: Value) -> Result<(), CliError> {
             eprintln!("warning: {w}");
         }
     });
+    Ok(())
+}
+
+pub(super) fn edit(ctx: &Ctx, video: Option<&str>, text: &str, dry_run: bool, force: bool) -> Result<(), CliError> {
+    if ctx.platform.is_some_and(|p| p != Platform::Facebook) {
+        return Err(CliError::Usage("This edit requires Facebook".into()));
+    }
+    if let Some(id) = video {
+        check_caption(Platform::Facebook, text)?;
+        check_id(id, "video")?;
+        if id.contains('_') {
+            return Err(CliError::Usage("Give the video ID".into()));
+        }
+    }
+    let field = if video.is_some() { "description" } else { "about" };
+    confirmable(ctx, dry_run || force, "edit Facebook settings")?;
+    let signed = Signed::open(ctx)?;
+    let (api, s) = signed.graph_page_api()?;
+    let id = video.unwrap_or(&s.page_id);
+    let path = format!("/{id}");
+    let read = |api: &Api<'_, BlockingTransport>| {
+        let obj = if video.is_some() {
+            ours(api, &s.page_id, id)?
+        } else {
+            api.get(&path, &[("fields", "id,about".into())])?
+        };
+        if obj["id"].as_str() != Some(id) {
+            return Err(CliError::Upstream("Unexpected Facebook object".into()));
+        }
+        Ok(obj[field].clone())
+    };
+    let before = read(&api)?;
+    let changed = before.as_str() != Some(text);
+    if changed && !dry_run {
+        confirm::gate(
+            &ctx.common,
+            force,
+            &format!("Replace Facebook {field} for {id} on Page {} with {text:?}", s.page_id),
+        )?;
+        let current = Signed::open(ctx)?;
+        let (api, account) = current.graph_page_api()?;
+        if account.page_id != s.page_id || account.ig_user_id != s.ig_user_id {
+            return Err(
+                CliError::Auth("The selected account changed before confirmation".into())
+                    .because(Reason::AccountMismatch),
+            );
+        }
+        // A lost response can follow an applied edit. Retry only the read.
+        match api.post_once(&path, &[(field, text.to_owned())]) {
+            Err(e) if e.exit_code() != 5 || e.reason().is_some() || e.remedy().is_some() => return Err(e),
+            Ok(v) if v == false || v["success"] == false => {
+                return Err(CliError::Upstream(format!("Facebook refused the {field} edit")).because(REFUSED))
+            }
+            _ => {}
+        }
+        for attempt in 1..=CHANGE_READS {
+            match read(&api) {
+                Ok(v) if v.as_str() == Some(text) => break,
+                Err(e) if graph::is_blocked(&e)=>return Err(e.with_note(format!("The {field} edit is unverified. Make no API calls until the owner clears the block. Only then check {id}"))),
+                Err(e) => {
+                    return Err(e.with_note(format!("The {field} edit is unverified. Check {id} before retrying")))
+                }
+                _ if attempt == CHANGE_READS => {
+                    return Err(CliError::Upstream(format!(
+                        "Could not verify the Facebook {field} edit. Check {id} before retrying"
+                    )))
+                }
+                _ => std::thread::sleep(poll_interval()),
+            }
+        }
+    }
+    let doc = json!({"id":id,"before":before,(field):text,"dry_run":dry_run,"changed":changed,"verified":!dry_run});
+    output::emit(
+        ctx.json(),
+        if video.is_some() { "post-update" } else { "page-update" },
+        doc,
+        |v| {
+            let mut shown = v.clone();
+            for key in ["before", field] {
+                if let Some(value) = v[key].as_str() {
+                    shown[key] = format!("{value:?}").into();
+                }
+            }
+            output::kv(&shown, 0);
+        },
+    );
     Ok(())
 }
 

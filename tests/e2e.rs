@@ -810,3 +810,148 @@ fn the_api_passthrough_uses_the_page_token() {
     assert_eq!(code, 2);
     assert!(env.server.requests().iter().all(|r| !r.path.contains("elsewhere")));
 }
+
+#[test]
+fn edits_preview_then_write_once_and_verify() {
+    let env = Env::new().with_apps();
+    assert_eq!(env.login(&[]).0, 0);
+    let before = env.server.requests().len();
+    let (code, report) = env.json(&["setup-check"]);
+    assert_eq!(code, 0);
+    assert_eq!(report["schema"], "setup-check/v1");
+    assert_eq!(env.server.requests().len(), before);
+    for (mut args, id) in [
+        (vec!["page", "set", "--about", "New intro"], PAGE),
+        (
+            vec!["posts", "edit", "300000000000002", "--description", "New description"],
+            "300000000000002",
+        ),
+    ] {
+        assert_eq!(env.json(&args).0, 6);
+        args.push("--dry-run");
+        assert_eq!(env.json(&args).1["verified"], false);
+        assert!(env.server.sent("POST", id).is_empty());
+        args.pop();
+        args.push("--force");
+        assert_eq!(env.json(&args).1["verified"], true);
+        assert_eq!(env.json(&args).1["changed"], false);
+        assert_eq!(env.server.sent("POST", id).len(), 1);
+    }
+}
+
+#[test]
+fn edits_handle_lost_responses_stale_reads_and_caption_rules() {
+    let env = Env::new().with_apps();
+    assert_eq!(env.login(&[]).0, 0);
+    let before = env.server.requests().len();
+    assert_eq!(
+        env.json(&[
+            "posts",
+            "edit",
+            "300000000000002",
+            "--description",
+            "see https://shop.example.com/x?ref=me",
+            "--force"
+        ])
+        .0,
+        2
+    );
+    assert_eq!(env.server.requests().len(), before);
+    let args = ["page", "set", "--about", "Changed", "--force"];
+    env.server.set(|s| s.ignore_edit = true);
+    let (code, doc) = env.json(&args);
+    assert_ne!(code, 0);
+    assert!(doc.to_string().contains("Could not verify"), "{doc}");
+    env.server.set(|s| {
+        s.ignore_edit = false;
+        s.lose_edit_response = true;
+    });
+    assert_eq!(env.json(&args).1["verified"], true);
+    assert_eq!(env.server.sent("POST", PAGE).len(), 2);
+}
+
+#[test]
+fn setup_separates_missing_grants_from_unreported_ones() {
+    let env = Env::new().with_apps();
+    env.server.set(|s| s.omit_metadata = true);
+    assert_eq!(env.login(&[]).0, 0);
+    let (_, doc) = env.json(&["setup-check"]);
+    assert_eq!(doc["next_id"], "pages_manage_metadata", "{doc}");
+    assert!(doc["next"].as_str().unwrap().contains("meta --profile work auth login"));
+    let steps = doc["steps"].as_array().unwrap();
+    assert!(steps
+        .iter()
+        .any(|s| s["id"] == "threads_basic" && s["done"].is_null() && s["optional"] == true));
+}
+
+#[test]
+fn a_limit_ends_an_edit_without_extra_reads() {
+    for during_write in [true, false] {
+        let env = Env::new().with_apps();
+        assert_eq!(env.login(&[]).0, 0);
+        env.server.set(|s| {
+            s.limit_edit = during_write;
+            s.limit_verification = !during_write;
+        });
+        let before = env.server.sent("GET", PAGE).len();
+        let (code, doc) = env.json(&["page", "set", "--about", "Updated", "--force"]);
+        assert_eq!(code, 5, "{doc}");
+        assert_eq!(doc["error"]["reason"], "rate_limited", "{doc}");
+        assert!(doc["error"]["remedy"].is_string());
+        assert_eq!(env.server.sent("POST", PAGE).len(), 1);
+        assert_eq!(
+            env.server.sent("GET", PAGE).len() - before,
+            if during_write { 1 } else { 2 }
+        );
+    }
+}
+
+#[test]
+fn a_changed_instagram_identity_requires_sign_in_before_page_edits() {
+    let env = Env::signed_in();
+    let path = env.config_path();
+    let mut cfg: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    cfg["profiles"][support::PROFILE]["ig_user_id"] = "999999999999999".into();
+    std::fs::write(path, cfg.to_string()).unwrap();
+    let before = env.server.requests().len();
+    assert_eq!(env.json(&["setup-check"]).1["next_id"], "page");
+    assert_eq!(
+        env.json(&["page", "set", "--about", "Changed", "--force"]).1["error"]["reason"],
+        "account_mismatch"
+    );
+    assert_eq!(env.server.requests().len(), before);
+}
+
+#[test]
+fn verification_honors_server_delays_and_account_blocks() {
+    for wait in [Some(0), Some(60), None] {
+        let env = Env::signed_in();
+        env.server.set(|s| {
+            s.delayed_edit = wait;
+            s.block_verification = wait.is_none();
+        });
+        let before = env.server.sent("GET", PAGE).len();
+        let (code, doc) = env.json(&["page", "set", "--about", "New", "--force"]);
+        assert_eq!(env.server.sent("POST", PAGE).len(), 1);
+        let reads = env.server.sent("GET", PAGE).len() - before;
+        match wait {
+            Some(0) => {
+                assert_eq!(doc["verified"], true, "{doc}");
+                assert_eq!(reads, 2);
+            }
+            Some(_) => {
+                assert_eq!(code, 5, "{doc}");
+                assert_eq!(reads, 1);
+                assert!(
+                    doc.to_string().contains("unverified") && doc.to_string().contains("60s"),
+                    "{doc}"
+                );
+            }
+            None => {
+                assert_eq!(doc["error"]["reason"], "access_blocked", "{doc}");
+                assert_eq!(reads, 2);
+                assert!(doc.to_string().contains("until the owner clears"));
+            }
+        }
+    }
+}

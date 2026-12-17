@@ -32,7 +32,7 @@ it); Meta supports a version for about two years.
 | 190, 102 | token expired or revoked | 3, `auth login` |
 | 10, 200–299 | a permission missing | 3, the permission named |
 | any with subcode 5258005 or a block's words; 190 with subcode 459 or 464 | API access blocked until the account's owner confirms something | 3, reason `access_blocked` |
-| 4, 17, 32, 613, 80001–80014 | a rate limit (app, user, Page, custom, business use case) | 5, after honoring `Retry-After` up to a limit |
+| 4, 17, 32, 613, 80001–80014 or HTTP 429 unless a block or authentication error takes precedence | a rate limit (app, user, Page, custom, business use case) | 5, reason `rate_limited`, after honoring `Retry-After` up to a limit |
 | 100 with subcode 33 | no such object, or no access to it | 4 |
 | 100, 368, 9004, 9007, 2207001–2207999 | a write refused: a bad parameter, a blocked action, a media fetch, an Instagram publishing rule | 5 |
 
@@ -50,7 +50,7 @@ read of several platforms or posts makes no further call.
 
 An answer of HTTP 500, 502, 503 or 504 is tried up to three times in all,
 and a 429 or a rate-limit code only when Meta marks it `is_transient` or
-sends `Retry-After`.
+sends `Retry-After`. Facebook video description and Page intro edits send the POST once. After an ambiguous response, meta reads the object up to three times. Polling stops on a read error. A server error with Retry-After delays verification by up to 30 seconds. Longer waits leave the edit unverified, with the requested wait before manual inspection.
 
 ## Facebook Login
 
@@ -375,3 +375,9 @@ when the query has `code` or `error`. A change to the script changes its
 hash: recompute it (`openssl dgst -sha256 -binary | base64` over the exact
 text between the tags) or the browser refuses to run it.
 `tests/cli_surface.rs` checks that the page forwards to the default port.
+
+## Facebook edits
+
+Read the video owner before posting description to the video ID.
+Post about to the signed-in Page ID with pages_manage_metadata.
+Read the edited field back from the same object before reporting success.

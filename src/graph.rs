@@ -98,6 +98,10 @@ impl<'a, T: Transport> Api<'a, T> {
     /// One request with the token, retried on Meta's transient answers.
     /// Answers the raw response when it is a success; an error is mapped.
     pub fn send(&self, build: impl Fn() -> HttpRequest) -> Result<HttpResponse, CliError> {
+        self.send_with_limit(build, ATTEMPTS)
+    }
+
+    fn send_with_limit(&self, build: impl Fn() -> HttpRequest, limit: u32) -> Result<HttpResponse, CliError> {
         let mut attempt = 0;
         loop {
             attempt += 1;
@@ -115,7 +119,24 @@ impl<'a, T: Transport> Api<'a, T> {
                 }
                 return Ok(resp);
             }
-            if attempt < ATTEMPTS && transient(&resp) {
+            // A single-attempt edit can only retry the read, after the server's wait.
+            if limit == 1 && resp.status >= 500 {
+                let error = api_error(self.which, &resp);
+                if error.reason().is_none() {
+                    if let Some(wait) = resp.retry_after(now() as i64) {
+                        if wait > MAX_WAIT {
+                            return Err(error.with_note("The edit is unverified").with_remedy(format!(
+                                "Wait {}s, then inspect the object before repeating the edit",
+                                wait.as_secs()
+                            )));
+                        }
+                        (self.sleep)(wait);
+                        return Err(CliError::Upstream("Verify the edit after the server delay".into()));
+                    }
+                }
+                return Err(error);
+            }
+            if attempt < limit && transient(&resp) {
                 let wait = resp
                     .retry_after(now() as i64)
                     .unwrap_or(Duration::from_secs(1 << attempt));
@@ -139,12 +160,24 @@ impl<'a, T: Transport> Api<'a, T> {
     /// The JSON of a form POST.
     pub fn post(&self, path: &str, form: &[(&str, String)]) -> Result<Value, CliError> {
         let url = self.url(path);
+        self.post_form(url, form, ATTEMPTS)
+    }
+
+    /// Edits reconcile an uncertain result by reading the object, never resending.
+    pub fn post_once(&self, path: &str, form: &[(&str, String)]) -> Result<Value, CliError> {
+        self.post_form(self.url(path), form, 1)
+    }
+
+    fn post_form(&self, url: String, form: &[(&str, String)], limit: u32) -> Result<Value, CliError> {
         let body = form_body(form);
-        let resp = self.send(|| {
-            HttpRequest::new("POST", url.clone())
-                .header("Content-Type", "application/x-www-form-urlencoded")
-                .body(body.clone())
-        })?;
+        let resp = self.send_with_limit(
+            || {
+                HttpRequest::new("POST", url.clone())
+                    .header("Content-Type", "application/x-www-form-urlencoded")
+                    .body(body.clone())
+            },
+            limit,
+        )?;
         parse(self.which, &resp)
     }
 
@@ -326,7 +359,7 @@ pub fn error_from(which: Which, status: u16, v: &Value) -> CliError {
         10 | 200..=299 => CliError::Auth(what).because(Reason::Forbidden).with_remedy(format!(
             "{login} and allow every permission it asks for (`{BIN} registration` lists them)"
         )),
-        c if is_rate_limit(c) => CliError::Upstream(what)
+        c if is_rate_limit(c) || status == 429 => CliError::Upstream(what)
             .because(RATE_LIMITED)
             .with_remedy("wait and try again; Meta's limits reset within an hour"),
         // "Unsupported get request": no such object, or not one this token reaches.

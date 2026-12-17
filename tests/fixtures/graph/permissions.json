@@ -17,6 +17,10 @@
       "status": "granted"
     },
     {
+      "permission": "pages_manage_metadata",
+      "status": "granted"
+    },
+    {
       "permission": "pages_manage_posts",
       "status": "granted"
     },

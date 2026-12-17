@@ -277,3 +277,19 @@ with `verified: false` and a `warning`, exit 0, so that nobody sends the post
 again. Any post or reply that went out, or post that was moved or deleted, just
 before a block says so the same way: exit 0 with `warning_reason: access_blocked`, which a caller should
 answer as it does the error, by making no more calls.
+
+## Setup and edits
+
+`setup-check/v1` has platform `meta` and an ordered steps array. Each step
+has string id and action, boolean optional and boolean or null done. Null
+means unknown. The strings next_id and next identify the first unfinished
+required step and its action. Both are null when none remains. Threads tester status and grants without saved scope evidence are unknown and optional. A grant absent from a nonempty scope list is required and has done false. This report
+uses saved evidence only.
+
+`post-update/v1` and `page-update/v1` carry string id, string or null before,
+the requested string description or about respectively, and boolean dry_run,
+changed and verified. A preview can have changed true when the values differ.
+It never writes and verified is false. Applying an identical value returns
+changed false and verified true after the initial read. A changed edit sends
+one POST and requires a matching subsequent read for success. If verification
+fails, check the object before retrying.
