@@ -267,7 +267,9 @@ otherwise; `--facebook-as` overrides.
 - Replies: `GET /{post}/conversation?reverse=false&fields=…`, the whole
   tree flat, each with `replied_to` and `is_reply_owned_by_me`; meta
   rebuilds the threads from `replied_to`.
-- A reply: a `TEXT` container with `reply_to_id`, then `threads_publish`.
+- A reply: a `TEXT` container with `reply_to_id`, polled until `FINISHED`,
+  then `threads_publish`. Published sooner, Threads can answer 400 (code 24,
+  subcode 4279009): the media cannot be found.
 
 ## Cloudflare R2, for Threads videos
 

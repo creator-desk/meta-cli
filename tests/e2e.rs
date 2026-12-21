@@ -657,6 +657,32 @@ fn a_threads_sign_in_without_its_username_reads_it_for_a_reply() {
 }
 
 #[test]
+fn a_threads_reply_waits_for_its_container() {
+    let reply = [
+        "comments",
+        "reply",
+        "18000000000000001",
+        "18100000000000003",
+        "Thank you!",
+        "-p",
+        "threads",
+        "--force",
+    ];
+    let env = Env::signed_in();
+    let (code, v) = env.json(&reply);
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(env.server.sent("GET", "/18500000000000002").len(), 3);
+    assert_eq!(env.server.sent("POST", "/threads_publish").len(), 1);
+    // One Threads cannot prepare is never published, and the error says so.
+    let env = Env::signed_in();
+    env.server.set(|s| s.reply_container_fails = true);
+    let (code, v) = env.json(&reply);
+    assert_eq!(code, 5, "{v}");
+    assert!(v["error"]["message"].as_str().unwrap().contains("was not sent"), "{v}");
+    assert!(env.server.sent("POST", "/threads_publish").is_empty());
+}
+
+#[test]
 fn replies_on_facebook_and_threads() {
     let env = Env::signed_in();
     let (code, v) = env.json(&[

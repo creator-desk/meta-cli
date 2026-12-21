@@ -140,6 +140,10 @@ pub struct State {
     pub replies: Vec<(String, String, String)>,
     /// A Threads reply container waiting to be published: (reply_to, text).
     pub threads_pending: Option<(String, String)>,
+    /// Reads of the reply's container so far: not found, in progress, then finished.
+    pub reply_polls: usize,
+    /// The reply's container ends in an error.
+    pub reply_container_fails: bool,
     pub next_id: u64,
     /// Every Graph read answers code 190.
     pub expired: bool,
@@ -960,8 +964,20 @@ fn threads(req: &Req, st: &mut State, rest: &str) -> (u16, Value) {
                 (200, fixture("threads/container-finished.json"))
             }
         }
+        ("GET", "/18500000000000002") => {
+            st.reply_polls += 1;
+            let status = match st.reply_polls {
+                1 => return container_not_found(),
+                2 => "IN_PROGRESS",
+                _ if st.reply_container_fails => "ERROR",
+                _ => "FINISHED",
+            };
+            (200, json!({"id": "18500000000000002", "status": status}))
+        }
         ("POST", r) if r == format!("{user}/threads_publish") => match req.form("creation_id").as_deref() {
             Some("18500000000000001") => (200, fixture("threads/published.json")),
+            // As Threads answers a reply published before its container is ready.
+            Some("18500000000000002") if st.reply_polls < 3 => container_not_found(),
             Some("18500000000000002") => {
                 let (parent, text) = st.threads_pending.take().unwrap_or_default();
                 (200, json!({"id": reply(st, parent, text, "1810000000000")}))
@@ -970,6 +986,14 @@ fn threads(req: &Req, st: &mut State, rest: &str) -> (u16, Value) {
         },
         _ => not_found(),
     }
+}
+
+fn container_not_found() -> (u16, Value) {
+    (
+        400,
+        json!({"error": {"message": "The requested resource does not exist", "type": "OAuthException", "code": 24,
+            "error_subcode": 4279009, "error_user_msg": "The media with id 18500000000000002 cannot be found."}}),
+    )
 }
 
 /// Threads' error text, with what a test has it quote.
