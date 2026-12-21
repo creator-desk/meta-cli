@@ -78,9 +78,9 @@ const PUBLIC_EMAIL_DOMAINS: &[&str] = &["example.com"];
 
 /// Public numbers that are Meta's or AWS's, not a person's: the bounds of the
 /// error codes Instagram's publishing answers with and the subcode of a
-/// blocked account's (docs/api.md), a long-lived token's lifetime, 60 days in seconds, and the day of AWS's
+/// blocked account's and of a Threads container not found (docs/api.md), a long-lived token's lifetime, 60 days in seconds, and the day of AWS's
 /// published SigV4 examples, which `src/sigv4.rs` is tested against.
-const PUBLIC_IDS: &[&str] = &["2207001", "2207999", "5258005", "5184000", "20130524"];
+const PUBLIC_IDS: &[&str] = &["2207001", "2207999", "5258005", "4279009", "5184000", "20130524"];
 
 /// `line` with each hex digest or constant (a run of 32 or more hex digits
 /// of one case holding a letter, such as a pinned SHA-256 or RFC 5054's

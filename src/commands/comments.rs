@@ -12,7 +12,10 @@
 //! Only Facebook's API likes a comment, as the Page. `comments like` takes
 //! a comment on one of the Page's own posts, never anyone else's.
 
+use std::time::{Duration, Instant};
+
 use pk_cli_core::{confirm, output, CliError, Paged, Reason};
+use pk_cli_http::BlockingTransport;
 use serde_json::{json, Map, Value};
 
 use super::posts::{self, Listed};
@@ -20,6 +23,7 @@ use super::sources::Signed;
 use super::{check_id, to_json, Ctx};
 use crate::cli::{CommentsCmd, CommentsListArgs, LikeArgs, ListArgs, ReplyArgs, UnansweredArgs};
 use crate::dto::{self, one_line, Comment, CommentReply, FailedPost, Unanswered, Waiting};
+use crate::graph::Api;
 use crate::platform::Platform;
 use crate::{facebook, graph, instagram, threads, CMD};
 
@@ -342,6 +346,7 @@ fn reply(ctx: &Ctx, a: &ReplyArgs) -> Result<(), CliError> {
             ];
             let c = api.post(&format!("/{}/threads", s.user_id), &form)?;
             let container = posts::id_of(&c, "id", "Threads' reply container")?;
+            wait_reply_ready(&api, &container)?;
             let r = api.post(
                 &format!("/{}/threads_publish", s.user_id),
                 &[("creation_id", container)],
@@ -365,6 +370,48 @@ fn reply(ctx: &Ctx, a: &ReplyArgs) -> Result<(), CliError> {
         }
     }
     emit_reply(ctx, &doc)
+}
+
+/// How long a Threads reply's container may take to be ready, and the longest
+/// pause between two looks at it.
+const REPLY_WAIT: Duration = Duration::from_secs(60);
+const REPLY_POLL: Duration = Duration::from_secs(3);
+
+/// Threads' error subcode for a container it does not know, which it can
+/// also answer for one made a moment ago.
+const NOT_FOUND_YET: &str = "subcode 4279009";
+
+/// Wait until Threads has the reply's container ready: published sooner, it
+/// answers that the container cannot be found. Any error here means the
+/// reply was not sent.
+fn wait_reply_ready(api: &Api<'_, BlockingTransport>, container: &str) -> Result<(), CliError> {
+    let deadline = Instant::now() + REPLY_WAIT;
+    loop {
+        match api.get(
+            &format!("/{container}"),
+            &[("fields", "status,error_message".to_string())],
+        ) {
+            Ok(v) => match v["status"].as_str().unwrap_or("") {
+                "FINISHED" => return Ok(()),
+                state @ ("ERROR" | "EXPIRED") => {
+                    return Err(CliError::Upstream(format!(
+                        "Threads could not prepare the reply, so it was not sent: {}",
+                        one_line(v["error_message"].as_str().unwrap_or(state), 200)
+                    )))
+                }
+                _ => {}
+            },
+            Err(e) if e.message().contains(NOT_FOUND_YET) => {}
+            Err(e) => return Err(e),
+        }
+        if Instant::now() >= deadline {
+            return Err(CliError::Upstream(format!(
+                "Threads had not prepared the reply after {} seconds, so it was not sent",
+                REPLY_WAIT.as_secs()
+            )));
+        }
+        std::thread::sleep(posts::poll_interval().min(REPLY_POLL));
+    }
 }
 
 /// Refuse a post that is not ours: meta answers comments on our own posts

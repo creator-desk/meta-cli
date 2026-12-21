@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `comments reply` on Threads waits, up to a minute, until Threads has the reply ready before it
+  publishes it. Published at once, Threads could answer "The media with id … cannot be found", and
+  the reply was not sent.
 - `auth key --help` and the README's `key_not_read` row say what to run and what to answer, without "at the screen".
 - Release: every shipped binary (each target's, the x86_64 macOS slice included) and what each
   tarball holds are searched for the tests' variable names before anything is published; a match
